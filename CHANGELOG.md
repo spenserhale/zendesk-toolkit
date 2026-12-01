@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Standalone binaries no longer load `bunfig.toml` from the directory they run in. A `preload` entry there could run code.
+
 ## 0.3.0 - 2026-11-10
 
 ### OS keychain credentials

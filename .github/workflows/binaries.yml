@@ -31,7 +31,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Compile binary
         working-directory: packages/cli
-        run: bun build ./src/bin.ts --compile --minify --target=${{ matrix.target }} --outfile ./dist/${{ matrix.asset }}
+        run: bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --minify --target=${{ matrix.target }} --outfile ./dist/${{ matrix.asset }}
       - name: Generate checksum
         working-directory: packages/cli/dist
         run: shasum -a 256 ${{ matrix.asset }} > ${{ matrix.asset }}.sha256
