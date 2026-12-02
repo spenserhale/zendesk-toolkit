@@ -53,7 +53,7 @@ Under `bun run`, Bun copies the working folder's dotenv files into `process.env`
 - A process-env `ZENDESK_BASE_URL` counts as coming from a working-folder dotenv file whenever one of those files names it, even with a different value. An exported base URL is therefore refused while a working-folder file also sets it; remove it from the file.
 - An exported `ZENDESK_DOTENV_PATH` is ignored while a working-folder dotenv file names it.
 
-This applies only when Bun may have autoloaded those files. The standalone binary is built with Bun's dotenv and `bunfig.toml` autoloading turned off, and `bun --no-env-file` or `--env-file` turns it off for source runs, so there the process environment counts as exported. A source run still loads the working folder's `bunfig.toml`, whose `preload` runs code, so run source checkouts only from folders you trust.
+This applies only when Bun may have autoloaded those files. The release binary is built with Bun's dotenv and `bunfig.toml` autoloading turned off and with a build-time constant that says so (`--define ZENDESK_TOOLKIT_NO_DOTENV_AUTOLOAD=true`), and `bun --no-env-file` or `--env-file` turns autoloading off for source runs, so there the process environment counts as exported. A binary compiled without that constant gets the stricter rules. SDK callers can pass `dotenvAutoload` to `resolveConfig()` or `loadConfig()` instead. A source run still loads the working folder's `bunfig.toml`, whose `preload` runs code, so run source checkouts only from folders you trust.
 
 `zendesk config show` prints the resolved configuration with the key reduced to `set`/`missing`, each value's source (`env`, `envfile:<path>`, `keychain`, `default`), and `keychain.status` (`ok`, `disabled`, or `unavailable`).
 

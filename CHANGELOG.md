@@ -7,8 +7,8 @@
 - Standalone binaries no longer load `bunfig.toml` from the directory they run in. A `preload` entry there could run code.
 - Standalone binaries no longer load `.env` from the directory they run in into the process environment, where runtime settings such as `HTTP_PROXY` would apply. The toolkit still reads its own `ZENDESK_*` keys from `./.env`.
 - A `.env` file can no longer send a key it did not supply to another host. When `ZENDESK_BASE_URL` comes from the working folder's `.env.local` or `.env`, `ZENDESK_API_KEY` must come from that same file; otherwise commands exit 3 before any request, the MCP server returns a config error, and `config show` explains it under `endpoint_conflict`. An exported base URL, or one from the keychain or an exported `ZENDESK_DOTENV_PATH` file, is used as given.
-- Under `bun run`, where Bun copies the working folder's `.env`, `.env.local`, and `.env.<mode>` files into the process environment, a process-env base URL counts as coming from a working-folder file whenever one of those files names it, and an exported `ZENDESK_DOTENV_PATH` is ignored while one names it. The standalone binary, `bun --no-env-file`, and `bun --env-file` are not affected.
-- The release workflow pins Bun and checks that the Linux binary ignores a hostile `bunfig.toml` and `.env`.
+- Under `bun run`, where Bun copies the working folder's `.env`, `.env.local`, and `.env.<mode>` files into the process environment, a process-env base URL counts as coming from a working-folder file whenever one of those files names it, and an exported `ZENDESK_DOTENV_PATH` is ignored while one names it. The release binary, which is built with `--define ZENDESK_TOOLKIT_NO_DOTENV_AUTOLOAD=true`, `bun --no-env-file`, and `bun --env-file` are not affected. A binary compiled without that constant is treated like `bun run`.
+- The release workflow pins Bun and checks that the Linux binary ignores a hostile `bunfig.toml` and `.env` and carries the no-autoload build constant.
 
 ### Breaking changes
 

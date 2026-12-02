@@ -106,16 +106,25 @@ interface EnvFileData {
 }
 
 /**
+ * Replaced with `true` at build time by builds that also turn dotenv autoload
+ * off (`bun build --compile --no-compile-autoload-dotenv --define
+ * ZENDESK_TOOLKIT_NO_DOTENV_AUTOLOAD=true`). Never set in source runs, and no
+ * dotenv file or environment variable can set it.
+ */
+declare const ZENDESK_TOOLKIT_NO_DOTENV_AUTOLOAD: boolean | undefined;
+
+/**
  * True when Bun may have copied the working folder's dotenv files into
- * process.env: running under Bun, not as a standalone executable (this
- * repository's release binaries are built with --no-compile-autoload-dotenv),
- * and without --no-env-file or --env-file. Node never autoloads on its own.
+ * process.env: running under Bun, in a build without the
+ * ZENDESK_TOOLKIT_NO_DOTENV_AUTOLOAD constant, and without --no-env-file or
+ * --env-file. Node never autoloads on its own. A binary someone compiles
+ * without the constant gets the stricter answer, true.
  */
 export function dotenvAutoloadPossible(): boolean {
-  const bun = (globalThis as { Bun?: { main?: string } }).Bun;
-  if (!bun) return false;
-  const main = (bun.main ?? "").replace(/\\/g, "/");
-  if (main.startsWith("/$bunfs/") || /^[a-z]:\/~bun\//i.test(main)) return false;
+  if (typeof ZENDESK_TOOLKIT_NO_DOTENV_AUTOLOAD !== "undefined" && ZENDESK_TOOLKIT_NO_DOTENV_AUTOLOAD === true) {
+    return false;
+  }
+  if (!(globalThis as { Bun?: unknown }).Bun) return false;
   return !process.execArgv.some((arg) => arg === "--no-env-file" || arg.startsWith("--env-file"));
 }
 

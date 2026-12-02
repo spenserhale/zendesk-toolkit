@@ -26,10 +26,10 @@ async function runCli(
   cwd: string,
   stdinText?: string,
   extraEnv: Record<string, string> = {},
-  bunArgs: string[] = []
+  { bunArgs = [], entry = bin }: { bunArgs?: string[]; entry?: string } = {}
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn({
-    cmd: ["bun", ...bunArgs, "run", bin, ...args],
+    cmd: ["bun", ...bunArgs, "run", entry, ...args],
     cwd,
     env: { ...cleanEnv(cwd), ...extraEnv },
     stdin: stdinText === undefined ? "ignore" : new Blob([stdinText]),
@@ -220,10 +220,33 @@ describe("CLI end-to-end", () => {
       const env = { ZENDESK_API_KEY: "dummy-exported-key", ZENDESK_BASE_URL: url() };
       const autoload = await runCli(["tickets", "list", "--json"], cwd, undefined, env);
       expect(autoload.code).toBe(3);
-      const noEnvFile = await runCli(["tickets", "list", "--json"], cwd, undefined, env, [
-        "--no-env-file",
-      ]);
+      const noEnvFile = await runCli(["tickets", "list", "--json"], cwd, undefined, env, {
+        bunArgs: ["--no-env-file"],
+      });
       expect(noEnvFile.code).toBe(0);
+      expect(hits).toEqual(["Bearer dummy-exported-key"]);
+    });
+
+    it("trusts an exported base URL equal to ./.env in a build with the no-autoload constant", async () => {
+      // The release binary is compiled with this --define; a plain bundle exercises the same code.
+      const build = async (define: Record<string, string>) => {
+        const output = await Bun.build({ entrypoints: [bin], target: "bun", define, outdir: tempDir() });
+        expect(output.success).toBe(true);
+        return output.outputs[0]!.path;
+      };
+      const plain = await build({});
+      const cwd = tempDir();
+      writeFileSync(join(cwd, ".env"), `ZENDESK_BASE_URL=${url()}\n`);
+      const env = { ZENDESK_API_KEY: "dummy-exported-key", ZENDESK_BASE_URL: url() };
+      const withoutConstant = await runCli(["tickets", "list", "--json"], cwd, undefined, env, {
+        entry: plain,
+      });
+      expect(withoutConstant.code).toBe(3);
+      const defined = await build({ ZENDESK_TOOLKIT_NO_DOTENV_AUTOLOAD: "true" });
+      const withConstant = await runCli(["tickets", "list", "--json"], cwd, undefined, env, {
+        entry: defined,
+      });
+      expect(withConstant.code).toBe(0);
       expect(hits).toEqual(["Bearer dummy-exported-key"]);
     });
 
