@@ -28,7 +28,7 @@ Under `bun run`, Bun copies working-folder dotenv values into `process.env` befo
 ## Consequences
 
 - Breaking: a `.env` in a parent folder is no longer read. Run from the folder that holds it, export the variables, or move them to the keychain.
-- Breaking: a keychain or exported key with `ZENDESK_BASE_URL` in `./.env` now fails with exit 3. Store the URL with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>`, export it, or put the key in the same file.
+- Breaking: a keychain or exported key with `ZENDESK_BASE_URL` in `./.env` now fails with exit 3. Remove the URL from `./.env`, then store it with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>` or export it; or keep it there and put the key in the same file.
 - The MCP server no longer finds the repo's `.env` from its own directory; MCP users keep the base URL in the keychain or the host's `env` block.
 - A missing key now fails with a typed config error (exit 3) that recommends the keychain.
 - `auth migrate` writes a key and its base URL only when neither would replace a different stored value, and writes a key alone next to a stored base URL only when the key is already used with that URL, unless `--overwrite`.
