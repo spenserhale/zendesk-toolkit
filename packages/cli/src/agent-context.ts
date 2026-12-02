@@ -1,4 +1,4 @@
-import { CREDENTIAL_KEYS, KEYCHAIN_SERVICE } from "@zendesk-toolkit/sdk";
+import { KEYCHAIN_KEYS, KEYCHAIN_SERVICE } from "@zendesk-toolkit/sdk";
 import pkg from "../package.json" with { type: "json" };
 import { EXIT_CODES } from "./lib/errors.js";
 import { describeTree, type CommandTree } from "./lib/introspect.js";
@@ -18,6 +18,7 @@ export interface AgentContext {
     keychain_service: string;
     keys: readonly string[];
     precedence: string[];
+    dotenv: string;
     write_commands: string[];
   };
 }
@@ -35,17 +36,19 @@ export function buildAgentContext(root: unknown): AgentContext {
         name: "ZENDESK_API_KEY",
         secret: true,
         description:
-          "OAuth access token, or you@example.com/token:<api_token>. Prefer `zendesk auth set zendesk` (OS keychain).",
+          "OAuth access token, or you@example.com/token:<api_token>. Prefer `zendesk auth set zendesk --base-url <url>` (OS keychain), then ./.env, then an exported variable.",
       },
       {
         name: "ZENDESK_BASE_URL",
         secret: false,
-        description: "https://<subdomain>.zendesk.com",
+        description:
+          "https://<subdomain>.zendesk.com or a host-mapped domain. Stored in the keychain by `auth set --base-url`. From ./.env it is used only when ZENDESK_API_KEY comes from the same file; otherwise request commands exit 3.",
       },
       {
         name: "ZENDESK_DOTENV_PATH",
         secret: false,
-        description: "Explicit dotenv file, checked before .env.local/.env discovery.",
+        description:
+          "Explicit dotenv file, honored only when exported (not from a .env). Treated like the exported environment.",
       },
       {
         name: "ZENDESK_KEYCHAIN",
@@ -55,8 +58,16 @@ export function buildAgentContext(root: unknown): AgentContext {
     ],
     credentials: {
       keychain_service: KEYCHAIN_SERVICE,
-      keys: CREDENTIAL_KEYS,
-      precedence: ["env", "ZENDESK_DOTENV_PATH / nearest .env.local, .env", "keychain", "default"],
+      keys: KEYCHAIN_KEYS,
+      precedence: [
+        "env",
+        "exported ZENDESK_DOTENV_PATH file",
+        "./.env.local, ./.env (working folder only)",
+        "keychain",
+        "default",
+      ],
+      dotenv:
+        "Only the working folder's .env.local and .env are read, never parent folders. A .env file may set ZENDESK_BASE_URL only for a ZENDESK_API_KEY in the same file.",
       write_commands: ["zendesk auth set", "zendesk auth delete", "zendesk auth migrate"],
     },
   };

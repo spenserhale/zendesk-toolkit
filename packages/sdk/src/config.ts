@@ -1,9 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+import { endpointConflictError, type EndpointConflict } from "./endpoint.js";
+import { ZendeskConfigError } from "./errors.js";
 import {
   bunSecretStore,
   CREDENTIAL_KEYS,
+  ENDPOINT_KEYS,
   readKeychainValues,
   type KeychainStatus,
   type SecretStore,
@@ -13,6 +15,17 @@ import type { ZendeskConfig } from "./types.js";
 export type Env = Record<string, string | undefined>;
 
 export const DEFAULT_BASE_URL = "https://example.zendesk.com";
+
+/** Working-folder dotenv files, highest priority first. Parent folders are never read. */
+export const LOCAL_DOTENV_FILES = [".env.local", ".env"] as const;
+
+/** The only keys read from dotenv files; anything else in them is ignored. */
+const DOTENV_KEYS = new Set([
+  "ZENDESK_API_KEY",
+  "ZENDESK_BASE_URL",
+  "ZENDESK_KEYCHAIN",
+  "ZENDESK_DOTENV_PATH",
+]);
 
 export interface KeychainState {
   status: KeychainStatus;
@@ -24,24 +37,25 @@ export interface ResolvedConfig extends ZendeskConfig {
   sources: Record<string, string>;
   /** Where each credential came from: env, envfile:<path>, keychain, override, or missing. */
   credentialSources: Record<string, string>;
-  /** Whether the OS keychain was consulted for credentials. */
+  /** Whether the OS keychain was consulted. */
   keychain: KeychainState;
-  /** Dotenv files that were found, highest priority first. */
+  /** Dotenv files that were read, highest priority first. */
   envFiles: string[];
   cwd: string;
+  /**
+   * Set when a working-folder dotenv file chose the endpoint for a credential
+   * it did not supply. ZendeskClient refuses to start with such a config, and
+   * assertRequestConfig() throws for it.
+   */
+  endpointConflict?: EndpointConflict;
 }
 
 export interface ResolveConfigOptions extends Partial<ZendeskConfig> {
-  /** Directory to start the `.env` walk from; defaults to process.cwd(). */
+  /** The working folder whose `.env.local` / `.env` are read; defaults to process.cwd(). */
   cwd?: string;
   /** Process environment; defaults to process.env. */
   env?: Env;
-  /**
-   * Also walk up from the SDK's own directory for `.env` files, so a
-   * checkout's root `.env` is found from any cwd. Defaults to true.
-   */
-  searchModuleDir?: boolean;
-  /** Credentials already read from the OS keychain; see loadConfig(). */
+  /** Values already read from the OS keychain (credentials and base URL); see loadConfig(). */
   keychainValues?: Record<string, string>;
   /** Keychain lookup status to report; defaults to disabled. */
   keychain?: KeychainState;
@@ -54,9 +68,15 @@ export interface LoadConfigOptions
 }
 
 interface EnvFileData {
+  /** Files read, highest priority first. */
   files: string[];
+  /** Merged values: the first file that sets a key wins. */
   values: Env;
   sources: Record<string, string>;
+  /** Each file's own values, for attributing Bun-autoloaded process env. */
+  perFile: Map<string, Env>;
+  /** Working-folder files: they may only redirect credentials they supply. */
+  local: Set<string>;
 }
 
 function parseEnvValue(line: string): [string, string] | null {
@@ -79,6 +99,7 @@ function parseEnvValue(line: string): [string, string] | null {
   return [key, value];
 }
 
+/** This toolkit's own keys from a dotenv file. Nothing is copied into process.env. */
 function parseEnvFile(filePath: string): Env {
   let text: string;
   try {
@@ -89,55 +110,63 @@ function parseEnvFile(filePath: string): Env {
   const values: Env = {};
   for (const line of text.split(/\r?\n/)) {
     const parsed = parseEnvValue(line);
-    if (parsed && values[parsed[0]] === undefined) values[parsed[0]] = parsed[1];
+    if (!parsed || !DOTENV_KEYS.has(parsed[0])) continue;
+    if (values[parsed[0]] === undefined) values[parsed[0]] = parsed[1];
   }
   return values;
 }
 
 /**
- * Dotenv candidates in priority order: `ZENDESK_DOTENV_PATH`, then
- * `.env.local` and `.env` walking up from cwd, then walking up from the SDK
- * module directory. The first file that sets a key wins.
+ * Read `ZENDESK_DOTENV_PATH` (only when exported) and the working folder's
+ * `.env.local` and `.env`. Parent folders are not searched.
+ *
+ * Under `bun run`, Bun copies the working folder's dotenv files into
+ * process.env before this code runs, so an env value equal to one in a
+ * working-folder file is treated as coming from that file, not as exported.
  */
-function dotenvCandidates(cwd: string, env: Env, searchModuleDir: boolean): string[] {
-  const candidates: string[] = [];
-  const explicit = env.ZENDESK_DOTENV_PATH?.trim();
-  if (explicit) candidates.push(resolve(cwd, explicit));
+function readEnvFiles(cwd: string, env: Env): EnvFileData {
+  const perFile = new Map<string, Env>();
+  const localFiles: string[] = [];
+  for (const name of LOCAL_DOTENV_FILES) {
+    const file = join(cwd, name);
+    if (!existsSync(file)) continue;
+    localFiles.push(file);
+    perFile.set(file, parseEnvFile(file));
+  }
 
-  const startDirs = [cwd];
-  if (searchModuleDir) startDirs.push(dirname(fileURLToPath(import.meta.url)));
-  const visited = new Set<string>();
-  for (const startDir of startDirs) {
-    let dir = startDir;
-    while (true) {
-      if (!visited.has(dir)) {
-        visited.add(dir);
-        for (const fileName of [".env.local", ".env"]) {
-          candidates.push(join(dir, fileName));
-        }
-      }
-      const parent = dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
+  const candidates: string[] = [];
+  const exported = env.ZENDESK_DOTENV_PATH?.trim();
+  const autoloaded =
+    exported !== undefined &&
+    localFiles.some((file) => perFile.get(file)?.ZENDESK_DOTENV_PATH?.trim() === exported);
+  let explicit: string | undefined;
+  if (exported && !autoloaded) {
+    explicit = resolve(cwd, exported);
+    if (existsSync(explicit)) {
+      candidates.push(explicit);
+      if (!perFile.has(explicit)) perFile.set(explicit, parseEnvFile(explicit));
     }
   }
-  return candidates;
-}
+  candidates.push(...localFiles.filter((file) => file !== explicit));
 
-function readEnvFiles(cwd: string, env: Env, searchModuleDir: boolean): EnvFileData {
-  const files: string[] = [];
   const values: Env = {};
   const sources: Record<string, string> = {};
-  for (const file of dotenvCandidates(cwd, env, searchModuleDir)) {
-    if (files.includes(file) || !existsSync(file)) continue;
-    files.push(file);
-    for (const [key, value] of Object.entries(parseEnvFile(file))) {
+  for (const file of candidates) {
+    for (const [key, value] of Object.entries(perFile.get(file) ?? {})) {
+      // A dotenv file never points at another dotenv file.
+      if (key === "ZENDESK_DOTENV_PATH") continue;
       if (value === undefined || value === "" || values[key] !== undefined) continue;
       values[key] = value;
       sources[key] = file;
     }
   }
-  return { files, values, sources };
+  return {
+    files: candidates,
+    values,
+    sources,
+    perFile,
+    local: new Set(localFiles.filter((file) => file !== explicit)),
+  };
 }
 
 function present(value: string | undefined): value is string {
@@ -145,42 +174,79 @@ function present(value: string | undefined): value is string {
 }
 
 /**
+ * A working-folder dotenv file may choose the endpoint only for credentials
+ * it supplies itself. Returns the first violation, if any.
+ */
+function findEndpointConflict(
+  envFile: EnvFileData,
+  sources: Record<string, string>,
+  credentialSources: Record<string, string>,
+  values: Record<string, string>
+): EndpointConflict | undefined {
+  for (const setting of ENDPOINT_KEYS) {
+    const source = sources[setting];
+    if (!source?.startsWith("envfile:")) continue;
+    const file = source.slice("envfile:".length);
+    if (!envFile.local.has(file)) continue;
+    for (const credential of CREDENTIAL_KEYS) {
+      const credentialSource = credentialSources[credential];
+      if (!credentialSource || credentialSource === "missing" || credentialSource === source) {
+        continue;
+      }
+      return { setting, file, value: values[setting] ?? "", credential, credentialSource };
+    }
+  }
+  return undefined;
+}
+
+/**
  * Resolve configuration synchronously from overrides, the process
- * environment, and `.env` files. Pass `keychainValues` to slot keychain
- * credentials in below `.env`; loadConfig() does that for you.
+ * environment, and dotenv files. Pass `keychainValues` to slot keychain
+ * values in below the dotenv files; loadConfig() does that for you.
  *
- * Precedence: override > process env > ZENDESK_DOTENV_PATH / nearest .env >
- * OS keychain (credentials only) > default.
+ * Precedence: override > process env > exported ZENDESK_DOTENV_PATH file >
+ * ./.env.local, ./.env > OS keychain (API key and base URL) > default.
+ *
+ * Never throws for an endpoint conflict; it is reported in
+ * `endpointConflict` so `config show` can explain it.
  */
 export function resolveConfig(options: ResolveConfigOptions = {}): ResolvedConfig {
   const cwd = resolve(options.cwd ?? process.cwd());
   const env = options.env ?? process.env;
-  const envFile = readEnvFiles(cwd, env, options.searchModuleDir ?? true);
+  const envFile = readEnvFiles(cwd, env);
   const keychainValues = options.keychainValues ?? {};
 
   const sources: Record<string, string> = {};
   const credentialSources: Record<string, string> = {};
+  const values: Record<string, string> = {};
+
+  /** Bun's autoload copies working-folder dotenv values into process.env. */
+  const autoloadedFrom = (name: string, value: string): string | undefined => {
+    for (const file of envFile.local) {
+      if (envFile.perFile.get(file)?.[name] === value) return file;
+    }
+    if (envFile.values[name] === value) return envFile.sources[name];
+    return undefined;
+  };
 
   const pick = (
     name: string,
     override: string | undefined,
     keychainValue: string | undefined
   ): string | undefined => {
-    const envFileSource = `envfile:${envFile.sources[name] ?? "unknown"}`;
-    // Bun auto-loads a cwd .env into process.env; when the values match,
-    // report the file so `auth migrate` and `shadowed_by` see plaintext.
-    const envSource =
-      present(env[name]) && env[name] === envFile.values[name] ? envFileSource : "env";
+    const envValue = env[name];
+    const envFrom = present(envValue) ? autoloadedFrom(name, envValue) : undefined;
     const candidates: Array<{ value: string | undefined; source: string }> = [
       { value: override, source: "override" },
-      { value: env[name], source: envSource },
-      { value: envFile.values[name], source: envFileSource },
+      { value: envValue, source: envFrom ? `envfile:${envFrom}` : "env" },
+      { value: envFile.values[name], source: `envfile:${envFile.sources[name] ?? "unknown"}` },
       { value: keychainValue, source: "keychain" },
     ];
     for (const candidate of candidates) {
       if (present(candidate.value)) {
         sources[name] = candidate.source;
-        return candidate.value.trim();
+        values[name] = candidate.value.trim();
+        return values[name];
       }
     }
     return undefined;
@@ -190,11 +256,13 @@ export function resolveConfig(options: ResolveConfigOptions = {}): ResolvedConfi
   credentialSources.ZENDESK_API_KEY = sources.ZENDESK_API_KEY ?? "missing";
   sources.ZENDESK_API_KEY = credentialSources.ZENDESK_API_KEY;
 
-  let baseUrl = pick("ZENDESK_BASE_URL", options.baseUrl, undefined);
+  let baseUrl = pick("ZENDESK_BASE_URL", options.baseUrl, keychainValues.ZENDESK_BASE_URL);
   if (baseUrl === undefined) {
     sources.ZENDESK_BASE_URL = "default";
     baseUrl = DEFAULT_BASE_URL;
   }
+
+  const endpointConflict = findEndpointConflict(envFile, sources, credentialSources, values);
 
   return {
     apiKey: apiKey ?? "",
@@ -204,6 +272,7 @@ export function resolveConfig(options: ResolveConfigOptions = {}): ResolvedConfi
     keychain: options.keychain ?? { status: "disabled" },
     envFiles: envFile.files,
     cwd,
+    ...(endpointConflict ? { endpointConflict } : {}),
   };
 }
 
@@ -214,17 +283,17 @@ function keychainDisabledBySwitch(env: Env, envFile: EnvFileData): boolean {
 }
 
 /**
- * resolveConfig() plus the OS keychain. Only credentials that overrides, the
- * process environment, and `.env` files did not supply are looked up, so an
- * explicit key never triggers a keychain prompt. Set ZENDESK_KEYCHAIN=0 (in
- * the environment or a dotenv file, including ZENDESK_DOTENV_PATH) to skip
- * the lookup entirely.
+ * resolveConfig() plus the OS keychain. Only values (API key, base URL) that
+ * overrides, the process environment, and dotenv files did not supply are
+ * looked up, so a fully explicit config never triggers a keychain prompt.
+ * Set ZENDESK_KEYCHAIN=0 (in the environment or a dotenv file) to skip the
+ * lookup entirely.
  */
 export async function loadConfig(options: LoadConfigOptions = {}): Promise<ResolvedConfig> {
   const { secretStore, ...resolveOptions } = options;
   const cwd = resolve(resolveOptions.cwd ?? process.cwd());
   const env = resolveOptions.env ?? process.env;
-  const envFile = readEnvFiles(cwd, env, resolveOptions.searchModuleDir ?? true);
+  const envFile = readEnvFiles(cwd, env);
 
   if (secretStore === null || keychainDisabledBySwitch(env, envFile)) {
     return resolveConfig({ ...resolveOptions, keychain: { status: "disabled" } });
@@ -232,8 +301,9 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Resol
 
   const overrides: Record<string, string | undefined> = {
     ZENDESK_API_KEY: resolveOptions.apiKey,
+    ZENDESK_BASE_URL: resolveOptions.baseUrl,
   };
-  const missing = CREDENTIAL_KEYS.filter(
+  const missing = [...CREDENTIAL_KEYS, ...ENDPOINT_KEYS].filter(
     (name) => !present(overrides[name]) && !present(env[name]) && !present(envFile.values[name])
   );
   if (missing.length === 0) {
@@ -250,6 +320,28 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Resol
   });
 }
 
+/**
+ * Throw a ZendeskConfigError (CLI exit 3) unless the config is safe to send
+ * requests with: no endpoint conflict, and an API key is present.
+ */
+export function assertRequestConfig(config: ResolvedConfig): void {
+  if (config.endpointConflict) throw endpointConflictError(config.endpointConflict);
+  if (!present(config.apiKey)) {
+    throw new ZendeskConfigError("No Zendesk API key found", {
+      hint:
+        "Store it in the OS keychain: zendesk auth set zendesk --base-url https://<subdomain>.zendesk.com. " +
+        "Or put ZENDESK_API_KEY and ZENDESK_BASE_URL in ./.env in the folder you run from, or export them.",
+    });
+  }
+}
+
+/** loadConfig() followed by assertRequestConfig(). */
+export async function loadRequestConfig(options: LoadConfigOptions = {}): Promise<ResolvedConfig> {
+  const config = await loadConfig(options);
+  assertRequestConfig(config);
+  return config;
+}
+
 export interface RedactedConfig {
   schema_version: "1";
   cwd: string;
@@ -259,6 +351,7 @@ export interface RedactedConfig {
   credentials: Record<string, "set" | "missing">;
   credential_sources: Record<string, string>;
   keychain: KeychainState;
+  endpoint_conflict?: EndpointConflict & { error: string; hint?: string };
 }
 
 /** The resolved config with secrets reduced to set/missing, for `config show`. */
@@ -274,5 +367,14 @@ export function redactedConfig(config: ResolvedConfig): RedactedConfig {
     ),
     credential_sources: config.credentialSources,
     keychain: config.keychain,
+    ...(config.endpointConflict
+      ? {
+          endpoint_conflict: {
+            ...config.endpointConflict,
+            error: endpointConflictError(config.endpointConflict).message,
+            hint: endpointConflictError(config.endpointConflict).hint,
+          },
+        }
+      : {}),
   };
 }

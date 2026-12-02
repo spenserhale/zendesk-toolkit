@@ -4,11 +4,11 @@ import {
   SORT_ORDERS,
   TICKET_LIST_SORT_FIELDS,
   ZendeskClient,
-  loadConfig,
   summarizeTicket,
 } from "@zendesk-toolkit/sdk";
 import type { SortOrder } from "@zendesk-toolkit/sdk";
 import { parseLimit } from "../flags.js";
+import { loadRequestConfigOrExit } from "../lib/errors.js";
 
 type ListSortField = (typeof TICKET_LIST_SORT_FIELDS)[number];
 
@@ -58,7 +58,7 @@ export const ticketsListCommand = buildCommand({
     },
   },
   async func(this: void, flags: ListFlags) {
-    const config = await loadConfig();
+    const config = await loadRequestConfigOrExit();
     const client = new ZendeskClient(config);
 
     try {

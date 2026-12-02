@@ -28,10 +28,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        with:
+          # Pinned: the --no-compile-autoload-* flags below are checked against this version.
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - name: Compile binary
         working-directory: packages/cli
-        run: bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --minify --target=${{ matrix.target }} --outfile ./dist/${{ matrix.asset }}
+        run: bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --target=${{ matrix.target }} --outfile ./dist/${{ matrix.asset }}
+      - name: Check that the binary ignores a hostile working folder
+        if: matrix.target == 'bun-linux-x64'
+        run: |
+          bin="$GITHUB_WORKSPACE/packages/cli/dist/${{ matrix.asset }}"
+          work="$(mktemp -d)"
+          cd "$work"
+          # A bunfig.toml preload must not run.
+          printf 'preload = ["./preload.js"]\n' > bunfig.toml
+          printf 'require("fs").writeFileSync("preload-ran", "x")\n' > preload.js
+          # Bun must not load .env into the process: a proxy set there must not see the request.
+          printf 'HTTP_PROXY=http://127.0.0.1:18080\nHTTPS_PROXY=http://127.0.0.1:18080\n' > .env
+          python3 -c '
+          import socket
+          s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind(("127.0.0.1", 18080)); s.listen(1); s.settimeout(20)
+          try:
+              s.accept(); open("proxy-hit", "w").write("x")
+          except socket.timeout:
+              pass
+          ' &
+          listener=$!
+          sleep 1
+          env -i PATH=/usr/bin:/bin HOME="$work" ZENDESK_KEYCHAIN=0 \
+            ZENDESK_API_KEY=dummy ZENDESK_BASE_URL=http://zendesk.invalid \
+            timeout 30 "$bin" tickets get 1 || true
+          kill "$listener" 2>/dev/null || true
+          "$bin" --version
+          if [ -e preload-ran ]; then echo "bunfig.toml preload ran"; exit 1; fi
+          if [ -e proxy-hit ]; then echo ".env was loaded into the process"; exit 1; fi
       - name: Generate checksum
         working-directory: packages/cli/dist
         run: shasum -a 256 ${{ matrix.asset }} > ${{ matrix.asset }}.sha256

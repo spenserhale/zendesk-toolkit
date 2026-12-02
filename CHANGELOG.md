@@ -5,6 +5,22 @@
 ### Security
 
 - Standalone binaries no longer load `bunfig.toml` from the directory they run in. A `preload` entry there could run code.
+- Standalone binaries no longer load `.env` from the directory they run in into the process environment, where runtime settings such as `HTTP_PROXY` would apply. The toolkit still reads its own `ZENDESK_*` keys from `./.env`.
+- A `.env` file can no longer send a key it did not supply to another host. When `ZENDESK_BASE_URL` comes from the working folder's `.env.local` or `.env`, `ZENDESK_API_KEY` must come from that same file; otherwise commands exit 3 before any request, the MCP server returns a config error, and `config show` explains it under `endpoint_conflict`. An exported base URL, or one from the keychain or an exported `ZENDESK_DOTENV_PATH` file, is used as given.
+- The release workflow pins Bun and checks that the Linux binary ignores a hostile `bunfig.toml` and `.env`.
+
+### Breaking changes
+
+- A `.env` in a parent folder is no longer read, and the SDK no longer looks next to its own files. Run from the folder that holds the `.env`, export the variables, or move the credentials to the keychain. MCP servers no longer find the repo's `.env`: keep the base URL in the keychain or the host's `env` block.
+- A key from the keychain or the environment with `ZENDESK_BASE_URL` in `./.env` now fails with exit 3. Store the URL next to the key with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>`, export it, or put the key in the same `.env`.
+- `ZENDESK_DOTENV_PATH` is honored only when exported; a value set inside a `.env` is ignored.
+- The SDK option `searchModuleDir` is removed.
+
+### Base URL in the keychain
+
+- `zendesk auth set zendesk --base-url <url>` stores `ZENDESK_BASE_URL` next to the key. `auth list` shows it, `auth delete` removes it with the key, and `auth migrate` copies it together with a key from the same file.
+- A missing key now fails with a config error (exit 3) that recommends `zendesk auth set` first.
+- The SDK exports `loadRequestConfig()` and `assertRequestConfig()`, and `ZendeskClient` refuses a config with an endpoint conflict.
 
 ## 0.3.0 - 2026-11-10
 

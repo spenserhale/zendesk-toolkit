@@ -1,5 +1,15 @@
 export { ZendeskClient } from "./client.js";
-export { resolveConfig, loadConfig, redactedConfig, DEFAULT_BASE_URL } from "./config.js";
+export {
+  resolveConfig,
+  loadConfig,
+  loadRequestConfig,
+  assertRequestConfig,
+  redactedConfig,
+  DEFAULT_BASE_URL,
+  LOCAL_DOTENV_FILES,
+} from "./config.js";
+export { endpointConflictError } from "./endpoint.js";
+export type { EndpointConflict } from "./endpoint.js";
 export type {
   Env,
   KeychainState,
@@ -12,9 +22,12 @@ export {
   KEYCHAIN_SERVICE,
   CREDENTIAL_KEYS,
   CREDENTIAL_RESOURCES,
+  ENDPOINT_KEYS,
+  KEYCHAIN_KEYS,
   bunSecretStore,
   readKeychainValues,
   resourceCredentialKeys,
+  resourceKeychainKeys,
   resourceForCredentialKey,
 } from "./secrets.js";
 export type {

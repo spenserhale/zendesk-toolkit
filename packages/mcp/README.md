@@ -18,8 +18,9 @@ MCP server for Zendesk, built with [FastMCP](https://github.com/punkpeye/fastmcp
 
 ## Setup with Claude Desktop
 
-Store the API key in the OS keychain first (`zendesk auth set zendesk`, or
-`bun run dev:cli -- auth set zendesk` from the repo). The server reads it on every tool
+Store the API key and base URL in the OS keychain first
+(`zendesk auth set zendesk --base-url https://<subdomain>.zendesk.com`, or
+`bun run dev:cli -- auth set zendesk --base-url ...` from the repo). The server reads it on every tool
 call, so no `env` block is needed and a rotated key applies without a restart:
 
 ```json
@@ -33,8 +34,10 @@ call, so no `env` block is needed and a rotated key applies without a restart:
 }
 ```
 
-Set `ZENDESK_BASE_URL` in the repo `.env` (found by walking up from the server's own
-directory) or point `ZENDESK_DOTENV_PATH` at a dotenv file with no secrets in it. The server
+The server reads `.env` only from its own working folder and never walks up to the repo, so
+keep the base URL in the keychain, or set `ZENDESK_BASE_URL` (or `ZENDESK_DOTENV_PATH`) in
+the host's `env` block. A working-folder `.env` that sets `ZENDESK_BASE_URL` without the key
+makes tools fail with a config error rather than send the key there. The server
 exposes no tool that writes or deletes credentials. On macOS the first keychain read from a
 GUI host may show an access dialog; choose **Always Allow**.
 

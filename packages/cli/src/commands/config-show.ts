@@ -9,7 +9,9 @@ export const configShowCommand = buildCommand({
     fullDescription:
       "Secrets are shown as set/missing, never in plain text. Sources distinguish environment " +
       "variables, dotenv files (envfile:<path>), the OS keychain, and built-in defaults. " +
-      "keychain.status is ok, disabled (ZENDESK_KEYCHAIN=0), or unavailable.",
+      "keychain.status is ok, disabled (ZENDESK_KEYCHAIN=0), or unavailable. endpoint_conflict " +
+      "appears when ./.env sets ZENDESK_BASE_URL for a key it does not supply; request commands " +
+      "then exit 3.",
   },
   parameters: {
     flags: { ...formatFlags },

@@ -1,6 +1,7 @@
 import { encode } from "@toon-format/toon";
 import { buildCommand } from "@stricli/core";
-import { ZendeskClient, loadConfig } from "@zendesk-toolkit/sdk";
+import { ZendeskClient } from "@zendesk-toolkit/sdk";
+import { loadRequestConfigOrExit } from "../lib/errors.js";
 
 interface GetFlags {
   readonly json: boolean;
@@ -29,7 +30,7 @@ export const getCommand = buildCommand({
     },
   },
   async func(this: void, flags: GetFlags, id: string) {
-    const config = await loadConfig();
+    const config = await loadRequestConfigOrExit();
     const client = new ZendeskClient(config);
 
     try {

@@ -1,5 +1,6 @@
 import { buildCommand } from "@stricli/core";
-import { ZendeskClient, loadConfig } from "@zendesk-toolkit/sdk";
+import { ZendeskClient } from "@zendesk-toolkit/sdk";
+import { loadRequestConfigOrExit } from "../lib/errors.js";
 
 interface ListFlags {
   readonly page: string;
@@ -33,7 +34,7 @@ export const listCommand = buildCommand({
     },
   },
   async func(this: void, flags: ListFlags) {
-    const config = await loadConfig();
+    const config = await loadRequestConfigOrExit();
     const client = new ZendeskClient(config);
 
     try {

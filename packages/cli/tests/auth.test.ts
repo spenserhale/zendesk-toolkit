@@ -7,6 +7,7 @@ import {
   deleteCredentials,
   listCredentials,
   migrateCredentials,
+  parseBaseUrl,
   parseResource,
   selectCredentialKeys,
   setCredentials,
@@ -36,16 +37,51 @@ function tempDir(): string {
 }
 
 function emptyConfig(env: Record<string, string> = {}, cwd = tempDir()) {
-  return resolveConfig({ cwd, env, searchModuleDir: false });
+  return resolveConfig({ cwd, env });
 }
 
 describe("auth helpers", () => {
   it("validates resources and --key", () => {
     expect(parseResource("ZENDESK")).toBe("zendesk");
     expect(() => parseResource("freshdesk")).toThrow("Unknown credential resource");
-    expect(selectCredentialKeys("zendesk", undefined)).toEqual(["ZENDESK_API_KEY"]);
+    expect(selectCredentialKeys("zendesk", undefined)).toEqual([
+      "ZENDESK_API_KEY",
+      "ZENDESK_BASE_URL",
+    ]);
     expect(selectCredentialKeys("zendesk", "zendesk_api_key")).toEqual(["ZENDESK_API_KEY"]);
-    expect(() => selectCredentialKeys("zendesk", "ZENDESK_BASE_URL")).toThrow("not a credential");
+    expect(selectCredentialKeys("zendesk", "ZENDESK_BASE_URL")).toEqual(["ZENDESK_BASE_URL"]);
+    expect(() => selectCredentialKeys("zendesk", "ZENDESK_SUBDOMAIN")).toThrow("not a credential");
+  });
+
+  it("validates base URLs", () => {
+    expect(parseBaseUrl(" https://acme.zendesk.com/ ")).toBe("https://acme.zendesk.com");
+    expect(parseBaseUrl("https://support.example.com")).toBe("https://support.example.com");
+    expect(() => parseBaseUrl("acme.zendesk.com")).toThrow("absolute URL");
+    expect(() => parseBaseUrl("ftp://acme.zendesk.com")).toThrow("https");
+  });
+
+  it("stores the base URL next to the key and shows only the URL", async () => {
+    const store = memoryStore();
+    const result = await setCredentials({
+      resource: "zendesk",
+      keys: ["ZENDESK_API_KEY"],
+      readValue: async () => "secret-value",
+      baseUrl: "https://acme.zendesk.com",
+      store,
+      config: emptyConfig({ ZENDESK_BASE_URL: "https://shell.zendesk.com" }),
+      dryRun: false,
+    });
+    expect(store.values.get("ZENDESK_BASE_URL")).toBe("https://acme.zendesk.com");
+    expect(result.credentials).toEqual([
+      { key: "ZENDESK_API_KEY", action: "stored" },
+      {
+        key: "ZENDESK_BASE_URL",
+        action: "stored",
+        value: "https://acme.zendesk.com",
+        shadowed_by: "env",
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("secret-value");
   });
 
   it("stores trimmed values and flags keys that env still overrides", async () => {
@@ -104,10 +140,26 @@ describe("auth helpers", () => {
   });
 
   it("lists keychain state and active source without values", async () => {
-    const store = memoryStore({ ZENDESK_API_KEY: "kc-secret" });
+    const store = memoryStore({
+      ZENDESK_API_KEY: "kc-secret",
+      ZENDESK_BASE_URL: "https://acme.zendesk.com",
+    });
     const result = await listCredentials(store, emptyConfig({ ZENDESK_API_KEY: "env-secret" }));
     expect(result.credentials).toEqual([
-      { resource: "zendesk", key: "ZENDESK_API_KEY", keychain: "set", active_source: "env" },
+      {
+        resource: "zendesk",
+        key: "ZENDESK_API_KEY",
+        keychain: "set",
+        active_source: "env",
+        keychain_value: "",
+      },
+      {
+        resource: "zendesk",
+        key: "ZENDESK_BASE_URL",
+        keychain: "set",
+        active_source: "default",
+        keychain_value: "https://acme.zendesk.com",
+      },
     ]);
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain("kc-secret");
@@ -177,6 +229,36 @@ describe("auth helpers", () => {
     });
     expect(overwritten.credentials[0]?.action).toBe("stored");
     expect(existing.values.get("ZENDESK_API_KEY")).toBe("key-from-file");
+
+    // A base URL from the same file moves with its key.
+    const both = tempDir();
+    const bothPath = join(both, ".env");
+    writeFileSync(bothPath, "ZENDESK_API_KEY=k\nZENDESK_BASE_URL=https://acme.zendesk.com\n");
+    const withUrl = memoryStore();
+    const moved = await migrateCredentials({
+      store: withUrl,
+      config: emptyConfig({}, both),
+      dryRun: false,
+      overwrite: false,
+    });
+    expect(moved.credentials.map((row) => [row.key, row.action])).toEqual([
+      ["ZENDESK_API_KEY", "stored"],
+      ["ZENDESK_BASE_URL", "stored"],
+    ]);
+    expect(withUrl.values.get("ZENDESK_BASE_URL")).toBe("https://acme.zendesk.com");
+
+    // ...but never on its own: a .env URL must not redirect an existing keychain key.
+    const urlOnly = tempDir();
+    writeFileSync(join(urlOnly, ".env"), "ZENDESK_BASE_URL=https://other.example.com\n");
+    const keychainKey = memoryStore({ ZENDESK_API_KEY: "kc" });
+    const none = await migrateCredentials({
+      store: keychainKey,
+      config: emptyConfig({}, urlOnly),
+      dryRun: false,
+      overwrite: false,
+    });
+    expect(none.credentials).toEqual([]);
+    expect(keychainKey.values.has("ZENDESK_BASE_URL")).toBe(false);
 
     const envOnly = memoryStore();
     const fromEnv = await migrateCredentials({

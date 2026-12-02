@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, redactedConfig, resolveConfig } from "../src/config.js";
-import { CREDENTIAL_KEYS, readKeychainValues, type SecretStore } from "../src/secrets.js";
+import {
+  CREDENTIAL_KEYS,
+  ENDPOINT_KEYS,
+  readKeychainValues,
+  type SecretStore,
+} from "../src/secrets.js";
 
 const dirs: string[] = [];
 
@@ -45,9 +50,9 @@ function failingStore(): SecretStore {
   return { description: "failing", get: fail, set: fail, delete: fail };
 }
 
-/** Isolated from the developer's real .env: temp cwd, no module-dir walk. */
+/** Isolated from the developer's real .env: a temp working folder. */
 function isolated(cwd = tempDir()) {
-  return { cwd, searchModuleDir: false } as const;
+  return { cwd } as const;
 }
 
 describe("keychain credential resolution", () => {
@@ -114,16 +119,28 @@ describe("keychain credential resolution", () => {
     });
     expect(config.apiKey).toBe("from-explicit-dotenv");
     expect(config.credentialSources.ZENDESK_API_KEY).toBe(`envfile:${explicit}`);
-    expect(store.requested).toHaveLength(0);
+    // Only the base URL, which no file supplied, is looked up.
+    expect(store.requested).toEqual(["ZENDESK_BASE_URL"]);
   });
 
-  it("only asks the keychain for keys env and .env did not supply", async () => {
+  it("only asks the keychain for values env and .env did not supply", async () => {
     const withEnv = memoryStore();
-    await loadConfig({ ...isolated(), env: { ZENDESK_API_KEY: "x" }, secretStore: withEnv });
+    await loadConfig({
+      ...isolated(),
+      env: { ZENDESK_API_KEY: "x", ZENDESK_BASE_URL: "https://acme.zendesk.com" },
+      secretStore: withEnv,
+    });
     expect(withEnv.requested).toEqual([]);
 
+    const keyOnly = memoryStore();
+    await loadConfig({ ...isolated(), env: { ZENDESK_API_KEY: "x" }, secretStore: keyOnly });
+    expect(keyOnly.requested).toEqual(["ZENDESK_BASE_URL"]);
+
     const cwd = tempDir();
-    writeFileSync(join(cwd, ".env"), "ZENDESK_API_KEY=from-env-file\n");
+    writeFileSync(
+      join(cwd, ".env"),
+      "ZENDESK_API_KEY=from-env-file\nZENDESK_BASE_URL=https://acme.zendesk.com\n"
+    );
     const withFile = memoryStore();
     const config = await loadConfig({ ...isolated(cwd), env: {}, secretStore: withFile });
     expect(withFile.requested).toEqual([]);
@@ -131,7 +148,7 @@ describe("keychain credential resolution", () => {
 
     const empty = memoryStore();
     await loadConfig({ ...isolated(), env: {}, secretStore: empty });
-    expect(empty.requested).toEqual([...CREDENTIAL_KEYS]);
+    expect(empty.requested).toEqual([...CREDENTIAL_KEYS, ...ENDPOINT_KEYS]);
   });
 
   it("skips the keychain when ZENDESK_KEYCHAIN=0 in the environment", async () => {
