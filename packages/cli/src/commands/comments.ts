@@ -1,7 +1,8 @@
 import { encode } from "@toon-format/toon";
 import { buildCommand } from "@stricli/core";
 import type { TicketComment } from "@zendesk-toolkit/sdk";
-import { ZendeskClient, loadConfig } from "@zendesk-toolkit/sdk";
+import { ZendeskClient } from "@zendesk-toolkit/sdk";
+import { loadRequestConfigOrExit } from "../lib/errors.js";
 
 interface CommentsFlags {
   readonly json: boolean;
@@ -39,7 +40,7 @@ export const commentsCommand = buildCommand({
     },
   },
   async func(this: void, flags: CommentsFlags, id: string) {
-    const config = await loadConfig();
+    const config = await loadRequestConfigOrExit();
     const client = new ZendeskClient(config);
 
     try {

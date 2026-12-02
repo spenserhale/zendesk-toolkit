@@ -26,10 +26,11 @@ zendesk upgrade --check
 ## SDK
 
 ```ts
-import { loadConfig, ZendeskClient } from "@zendesk-toolkit/sdk";
+import { loadRequestConfig, ZendeskClient } from "@zendesk-toolkit/sdk";
 
-// env > .env > OS keychain (Bun only) > default
-const client = new ZendeskClient(await loadConfig());
+// env > ./.env > OS keychain (Bun only) > default
+// loadRequestConfig() throws (CONFIG_ERROR) if ./.env redirects a key it did not supply.
+const client = new ZendeskClient(await loadRequestConfig());
 ```
 
 `resolveConfig()` stays synchronous and skips the keychain; `loadConfig({ secretStore: null })`
@@ -61,30 +62,34 @@ bun run dev:mcp
 
 ### Credentials
 
-Store the API key once in the OS keychain (macOS Keychain, Linux libsecret, Windows
-Credential Manager). The CLI and the MCP server both read it, with no `.env` and no
+Store the API key and base URL once in the OS keychain (macOS Keychain, Linux libsecret,
+Windows Credential Manager). The CLI and the MCP server both read them, with no `.env` and no
 MCP `env` block:
 
 ```bash
-zendesk auth set zendesk                       # hidden prompt
-pbpaste | zendesk auth set zendesk --stdin     # non-interactive
+zendesk auth set zendesk --base-url https://your-subdomain.zendesk.com          # hidden prompt
+pbpaste | zendesk auth set zendesk --stdin --base-url https://your-subdomain.zendesk.com
 op read 'op://Private/Zendesk/credential' | zendesk auth set zendesk --stdin
 zendesk auth list                              # keychain state + active source, never values
-zendesk auth migrate --dry-run                 # move a plaintext .env key into the keychain
+zendesk auth migrate --dry-run                 # move a plaintext ./.env key (and its URL) into the keychain
 zendesk config show                            # resolved config, secrets redacted
 ```
 
 `ZENDESK_API_KEY` is either an OAuth access token or `you@example.com/token:<api_token>`.
-`ZENDESK_BASE_URL` is ordinary config:
+Without the keychain, put `ZENDESK_API_KEY` and `ZENDESK_BASE_URL` in a `.env` in the folder
+you run from, or export them:
 
 ```bash
 export ZENDESK_BASE_URL=https://your-subdomain.zendesk.com
-# Optional when running from a different working directory:
-export ZENDESK_DOTENV_PATH=/path/to/zendesk-toolkit/.env
+# Optional: an explicit dotenv file, honored only when exported
+export ZENDESK_DOTENV_PATH=/path/to/zendesk.env
 ```
 
-Precedence: process env > `ZENDESK_DOTENV_PATH` / nearest `.env.local`, `.env` > OS keychain
-> default. Set `ZENDESK_KEYCHAIN=0` to skip the keychain. See
+Precedence: process env > exported `ZENDESK_DOTENV_PATH` file > `./.env.local`, `./.env` > OS
+keychain > default. Only the working folder's `.env` files are read, never a parent folder's.
+A `.env` may set `ZENDESK_BASE_URL` only when `ZENDESK_API_KEY` is in the same file; otherwise
+commands exit 3 instead of sending a keychain or exported key to that host. Set
+`ZENDESK_KEYCHAIN=0` to skip the keychain. See
 [docs/guides/configuration.md](./docs/guides/configuration.md) and
 [docs/guides/security.md](./docs/guides/security.md).
 

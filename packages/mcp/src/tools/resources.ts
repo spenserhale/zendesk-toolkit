@@ -8,6 +8,7 @@ import {
   TICKET_SEARCH_SORT_FIELDS,
   ZendeskClient,
   loadConfig,
+  loadRequestConfig,
   redactedConfig,
   summarizeTicket,
 } from "@zendesk-toolkit/sdk";
@@ -16,7 +17,7 @@ const outputFormatSchema = z.enum(["json", "toon"]);
 type OutputFormat = z.infer<typeof outputFormatSchema>;
 
 async function getClient(): Promise<ZendeskClient> {
-  const config = await loadConfig();
+  const config = await loadRequestConfig();
   return new ZendeskClient(config);
 }
 

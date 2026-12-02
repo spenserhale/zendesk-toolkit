@@ -2,6 +2,7 @@
 title: "0001: Store the Zendesk API key in the OS keychain with Bun.secrets"
 description: "ZENDESK_API_KEY can live in the OS credential store via Bun.secrets, resolved after env and .env and before the default."
 status: accepted
+superseded-in-part-by: "0002"
 date: 2026-11-10
 decision-makers: "Spenser Hale"
 ---
@@ -21,7 +22,7 @@ Bun 1.3+ ships `Bun.secrets`, which wraps macOS Keychain Services, Linux libsecr
 
 ## Decision
 
-Store credentials with `Bun.secrets` under service `zendesk-toolkit`, one entry per env-var name. Today that is only `ZENDESK_API_KEY` (an OAuth token or `email/token:<api_token>`); `ZENDESK_BASE_URL` stays ordinary config.
+Store credentials with `Bun.secrets` under service `zendesk-toolkit`, one entry per env-var name. Today that is only `ZENDESK_API_KEY` (an OAuth token or `email/token:<api_token>`); `ZENDESK_BASE_URL` stays ordinary config. (Superseded by [0002](./0002-dotenv-endpoint-binding.md): the base URL is now stored next to the key, and dotenv discovery is limited to the working folder.)
 
 Resolution order:
 

@@ -27,12 +27,18 @@ import {
   TicketSchema,
 } from "./types.js";
 import { ZendeskError, ZendeskAuthError } from "./errors.js";
+import { endpointConflictError, type EndpointConflict } from "./endpoint.js";
 import { ZodError } from "zod";
 
 export class ZendeskClient {
   private readonly config: ZendeskConfig;
 
-  constructor(config: Partial<ZendeskConfig> & { apiKey: string }) {
+  constructor(
+    config: Partial<ZendeskConfig> & { apiKey: string; endpointConflict?: EndpointConflict }
+  ) {
+    // A working-folder .env pointed this credential at a host it did not
+    // supply the credential for; never send it there.
+    if (config.endpointConflict) throw endpointConflictError(config.endpointConflict);
     try {
       this.config = ZendeskConfigSchema.parse(config);
     } catch (err) {

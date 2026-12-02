@@ -15,7 +15,7 @@ export const keyFlag = {
   key: {
     kind: "parsed",
     parse: String,
-    brief: "Only this credential (e.g. ZENDESK_API_KEY); default: every key the resource uses",
+    brief: "Only this entry (ZENDESK_API_KEY or ZENDESK_BASE_URL); default: every entry the resource uses",
     optional: true,
   },
 } as const;

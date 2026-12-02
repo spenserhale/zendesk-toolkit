@@ -4,11 +4,11 @@ import {
   SORT_ORDERS,
   TICKET_SEARCH_SORT_FIELDS,
   ZendeskClient,
-  loadConfig,
   summarizeTicket,
 } from "@zendesk-toolkit/sdk";
 import type { SortOrder } from "@zendesk-toolkit/sdk";
 import { parseLimit, parsePage } from "../flags.js";
+import { loadRequestConfigOrExit } from "../lib/errors.js";
 
 type SearchSortField = (typeof TICKET_SEARCH_SORT_FIELDS)[number];
 
@@ -76,7 +76,7 @@ export const ticketsSearchCommand = buildCommand({
     },
   },
   async func(this: void, flags: SearchFlags, query: string) {
-    const config = await loadConfig();
+    const config = await loadRequestConfigOrExit();
     const client = new ZendeskClient(config);
 
     try {

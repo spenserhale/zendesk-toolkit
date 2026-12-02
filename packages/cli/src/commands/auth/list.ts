@@ -8,8 +8,9 @@ export const authListCommand = buildCommand({
   docs: {
     brief: "Show which credentials are in the keychain and which source is active",
     fullDescription:
-      "Lists every credential key with its keychain state (set/missing/unknown) and the source " +
-      "that currently wins (env, envfile:<path>, keychain, or missing). Values are never printed.",
+      "Lists every keychain entry (the API key and its base URL) with its keychain state " +
+      "(set/missing/unknown) and the source that currently wins (env, envfile:<path>, keychain, " +
+      "default, or missing). Secret values are never printed; the stored base URL is shown.",
   },
   parameters: {
     flags: { ...formatFlags },
@@ -25,14 +26,17 @@ export const authListCommand = buildCommand({
             `store: ${result.store} (${result.keychain_status})`,
             ...result.credentials.map(
               (row) =>
-                `${row.key.padEnd(18)} keychain=${row.keychain.padEnd(7)} active=${row.active_source}`
+                `${row.key.padEnd(18)} keychain=${row.keychain.padEnd(7)} active=${row.active_source}` +
+                (row.keychain_value ? ` stored=${row.keychain_value}` : "")
             ),
           ].join("\n"),
         csv: () =>
           [
-            "resource,key,keychain,active_source",
+            "resource,key,keychain,active_source,keychain_value",
             ...result.credentials.map((row) =>
-              [row.resource, row.key, row.keychain, row.active_source].map(csvCell).join(",")
+              [row.resource, row.key, row.keychain, row.active_source, row.keychain_value]
+                .map(csvCell)
+                .join(",")
             ),
           ].join("\n"),
       });

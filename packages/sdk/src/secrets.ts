@@ -19,26 +19,46 @@ export const CREDENTIAL_RESOURCES = ["zendesk"] as const;
 export type CredentialResource = (typeof CREDENTIAL_RESOURCES)[number];
 
 /**
- * Keychain entry names per resource, named exactly like their env vars.
+ * Secret keychain entries per resource, named exactly like their env vars.
  * `ZENDESK_API_KEY` holds either an OAuth access token or the API-token form
- * `you@example.com/token:<api_token>`. `ZENDESK_BASE_URL` is ordinary config
- * and never goes in the keychain.
+ * `you@example.com/token:<api_token>`.
  */
 const RESOURCE_CREDENTIAL_KEYS: Record<CredentialResource, readonly string[]> = {
   zendesk: ["ZENDESK_API_KEY"],
 };
 
-/** Primary env names only; keychain entries are named exactly like these. */
+/**
+ * Endpoint entries per resource: not secret, but they decide where the
+ * credentials are sent, so they are stored next to them in the keychain.
+ */
+const RESOURCE_ENDPOINT_KEYS: Record<CredentialResource, readonly string[]> = {
+  zendesk: ["ZENDESK_BASE_URL"],
+};
+
+/** Secret entry names only; keychain entries are named exactly like these. */
 export const CREDENTIAL_KEYS: readonly string[] = CREDENTIAL_RESOURCES.flatMap(
   (id) => RESOURCE_CREDENTIAL_KEYS[id]
 );
+
+/** Endpoint entry names (where credentials are sent). */
+export const ENDPOINT_KEYS: readonly string[] = CREDENTIAL_RESOURCES.flatMap(
+  (id) => RESOURCE_ENDPOINT_KEYS[id]
+);
+
+/** Every keychain entry name: credentials first, then endpoints. */
+export const KEYCHAIN_KEYS: readonly string[] = [...CREDENTIAL_KEYS, ...ENDPOINT_KEYS];
 
 export function resourceCredentialKeys(id: CredentialResource): readonly string[] {
   return RESOURCE_CREDENTIAL_KEYS[id];
 }
 
+/** Every keychain entry a resource uses: its credentials, then its endpoints. */
+export function resourceKeychainKeys(id: CredentialResource): readonly string[] {
+  return [...RESOURCE_CREDENTIAL_KEYS[id], ...RESOURCE_ENDPOINT_KEYS[id]];
+}
+
 export function resourceForCredentialKey(key: string): CredentialResource | undefined {
-  return CREDENTIAL_RESOURCES.find((id) => RESOURCE_CREDENTIAL_KEYS[id].includes(key));
+  return CREDENTIAL_RESOURCES.find((id) => resourceKeychainKeys(id).includes(key));
 }
 
 interface BunSecretsApi {
@@ -58,7 +78,7 @@ export function bunSecretStore(service: string = KEYCHAIN_SERVICE): SecretStore 
     const secrets = bunSecretsApi();
     if (!secrets) {
       throw new ZendeskConfigError("The OS keychain is not available in this runtime", {
-        hint: "Run with Bun 1.3 or newer, or set ZENDESK_API_KEY through env, .env, or op run.",
+        hint: "Run with Bun 1.3 or newer, or set ZENDESK_API_KEY through env, ./.env, or op run.",
       });
     }
     return secrets;

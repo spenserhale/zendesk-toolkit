@@ -1,4 +1,4 @@
-import { ZendeskError } from "@zendesk-toolkit/sdk";
+import { ZendeskError, loadRequestConfig, type ResolvedConfig } from "@zendesk-toolkit/sdk";
 
 /** Exit codes shared across the toolkits' CLIs. */
 export const EXIT_CODES = {
@@ -44,4 +44,13 @@ export async function runCommand<T>(fn: () => Promise<T>): Promise<T> {
     process.stderr.write(`${formatError(error)}\n`);
     process.exit(exitCodeFor(error));
   }
+}
+
+/**
+ * Load config for a command that sends requests. A missing key or a
+ * working-folder .env that redirects a credential it did not supply prints a
+ * typed error and exits 3 before any request is made.
+ */
+export async function loadRequestConfigOrExit(): Promise<ResolvedConfig> {
+  return runCommand(() => loadRequestConfig());
 }

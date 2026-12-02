@@ -1,5 +1,6 @@
 import { buildCommand } from "@stricli/core";
-import { ZendeskClient, loadConfig } from "@zendesk-toolkit/sdk";
+import { ZendeskClient } from "@zendesk-toolkit/sdk";
+import { loadRequestConfigOrExit } from "../lib/errors.js";
 
 export const deleteCommand = buildCommand({
   docs: {
@@ -17,7 +18,7 @@ export const deleteCommand = buildCommand({
     },
   },
   async func(this: void, _flags: {}, id: string) {
-    const config = await loadConfig();
+    const config = await loadRequestConfigOrExit();
     const client = new ZendeskClient(config);
 
     try {
