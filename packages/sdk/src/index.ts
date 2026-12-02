@@ -7,6 +7,7 @@ export {
   redactedConfig,
   DEFAULT_BASE_URL,
   LOCAL_DOTENV_FILES,
+  dotenvAutoloadPossible,
 } from "./config.js";
 export { endpointConflictError } from "./endpoint.js";
 export type { EndpointConflict } from "./endpoint.js";

@@ -215,7 +215,12 @@ export interface MigrateCredentialsResult {
     resource: CredentialResource;
     key: string;
     from: string;
-    action: "stored" | "would_store" | "skipped_exists";
+    /**
+     * skipped_exists: the keychain holds a different value; skipped_pair: the
+     * other entry of its key/base URL pair holds a different value, so neither
+     * is written; unchanged: the keychain already holds this value.
+     */
+    action: "stored" | "would_store" | "skipped_exists" | "skipped_pair" | "unchanged";
   }>;
   /** Plaintext files that still hold migrated keys; remove the lines yourself. */
   clean_up: string[];
@@ -227,8 +232,12 @@ export interface MigrateCredentialsResult {
  * .env.local / .env, or the exported ZENDESK_DOTENV_PATH file) into the
  * store. A base URL from the same file is copied with the key it belongs to,
  * never on its own: a .env file may only choose the endpoint for credentials
- * it supplies. Process-environment keys are left alone: they usually come
- * from op run or CI and are not plaintext at rest. Files are never edited.
+ * it supplies. Both entries are checked before either is written, so without
+ * --overwrite a stored key never gets a new base URL and a stored base URL
+ * never gets a new key; an entry that already holds the same value counts as
+ * done, so a run that failed halfway can be repeated. Process-environment
+ * keys are left alone: they usually come from op run or CI and are not
+ * plaintext at rest. Files are never edited.
  */
 export async function migrateCredentials(input: {
   store: SecretStore;
@@ -238,7 +247,7 @@ export async function migrateCredentials(input: {
 }): Promise<MigrateCredentialsResult> {
   const credentials: MigrateCredentialsResult["credentials"] = [];
   const cleanUp = new Set<string>();
-  const action = input.dryRun ? "would_store" : "stored";
+  let blocked = false;
   for (const key of CREDENTIAL_KEYS) {
     const source = input.config.credentialSources[key];
     if (!source?.startsWith("envfile:")) continue;
@@ -246,31 +255,54 @@ export async function migrateCredentials(input: {
     if (!value) continue;
     const resource = resourceForCredentialKey(key) as CredentialResource;
 
-    if (!input.overwrite && (await input.store.get(key))) {
-      credentials.push({ resource, key, from: source, action: "skipped_exists" });
-      continue;
-    }
-    if (!input.dryRun) await input.store.set(key, value);
-    credentials.push({ resource, key, from: source, action });
-    cleanUp.add(source.slice("envfile:".length));
-
+    const pair = [{ key, value }];
     for (const endpoint of resourceKeychainKeys(resource)) {
       if (!ENDPOINT_KEYS.includes(endpoint) || input.config.sources[endpoint] !== source) continue;
       const endpointValue = activeValue(input.config, endpoint);
-      if (!endpointValue) continue;
-      if (!input.dryRun) await input.store.set(endpoint, endpointValue);
-      credentials.push({ resource, key: endpoint, from: source, action });
+      if (endpointValue) pair.push({ key: endpoint, value: endpointValue });
     }
+    const entries = await Promise.all(
+      pair.map(async (entry) => ({ ...entry, stored: await input.store.get(entry.key) }))
+    );
+    const differs = (entry: (typeof entries)[number]) =>
+      entry.stored !== null && entry.stored !== "" && entry.stored !== entry.value;
+
+    if (!input.overwrite && entries.some(differs)) {
+      blocked = true;
+      for (const entry of entries) {
+        const action = differs(entry) ? "skipped_exists" : "skipped_pair";
+        credentials.push({ resource, key: entry.key, from: source, action });
+      }
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.stored === entry.value) {
+        credentials.push({ resource, key: entry.key, from: source, action: "unchanged" });
+        continue;
+      }
+      if (!input.dryRun) await input.store.set(entry.key, entry.value);
+      credentials.push({
+        resource,
+        key: entry.key,
+        from: source,
+        action: input.dryRun ? "would_store" : "stored",
+      });
+    }
+    cleanUp.add(source.slice("envfile:".length));
   }
+  const notes = [
+    ...(cleanUp.size > 0
+      ? ["Remove the migrated keys from each clean_up file: a .env value keeps overriding the keychain until you do."]
+      : []),
+    ...(blocked
+      ? ["The keychain already holds a different key or base URL for a skipped pair; rerun with --overwrite to replace both."]
+      : []),
+  ];
   return {
     store: input.store.description,
     dry_run: input.dryRun,
     credentials,
     clean_up: [...cleanUp],
-    ...(cleanUp.size > 0
-      ? {
-          note: "Remove the migrated keys from each clean_up file: a .env value keeps overriding the keychain until you do.",
-        }
-      : {}),
+    ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
   };
 }

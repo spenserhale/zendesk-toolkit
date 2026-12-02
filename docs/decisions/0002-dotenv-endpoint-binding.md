@@ -19,11 +19,11 @@ The base URL differs per account, and accounts can use host-mapped domains, so a
 1. **Dotenv files come from the working folder only**: `./.env.local`, then `./.env`. No parent folders, no walk from the SDK's directory. Only `ZENDESK_*` keys are read, and nothing is copied into `process.env`.
 2. **A working-folder dotenv file may only choose the endpoint for credentials it supplies.** If `ZENDESK_BASE_URL` comes from `./.env.local` or `./.env` and `ZENDESK_API_KEY` comes from anywhere else (keychain, environment, an explicit argument, or the other file), every request fails with a config error (CLI exit 3) before it is sent. There is no fallback to another base URL, so a folder that points at a sandbox never ends up writing to production. `ZendeskClient` itself refuses such a config, so SDK and MCP callers are covered too.
 3. **The base URL lives next to the key.** `zendesk auth set zendesk --base-url <url>` stores `ZENDESK_BASE_URL` in the keychain; it is read at the keychain's place in the precedence, shown in `auth list` and `config show`, and copied by `auth migrate` together with a key from the same file (never on its own). This reverses 0001's choice to keep the base URL out of the keychain.
-4. **`ZENDESK_DOTENV_PATH` is honored only when exported**, and the file it names is trusted like the exported environment. A value that equals one in a working-folder `.env` is treated as Bun's autoload and ignored.
+4. **`ZENDESK_DOTENV_PATH` is honored only when exported**, and the file it names is trusted like the exported environment. When Bun may have autoloaded the working folder's dotenv files, an exported value is ignored while one of those files names it.
 5. **The standalone binary is built with `--no-compile-autoload-bunfig --no-compile-autoload-dotenv`**, Bun is pinned in the release workflow, and the Linux x64 build is checked against a hostile working folder.
 6. **Precedence is unchanged**: environment > `ZENDESK_DOTENV_PATH` file > `./.env.local`, `./.env` > keychain > default. "Keychain first" is what the docs, `--help`, and the missing-key error recommend, not a change in which source wins.
 
-Under `bun run`, Bun copies working-folder dotenv values into `process.env` before the toolkit starts. A process-env value equal to one in `./.env.local` or `./.env` is treated as coming from that file. This is best effort for source runs; the standalone binary does not autoload at all.
+Under `bun run`, Bun copies working-folder dotenv values into `process.env` before the toolkit starts, including `.env.<mode>` files, with `$VAR` expansion and `export` lines. Comparing values can't reliably tell these apart from exported ones, so the resolver fails closed while autoload is possible: a process-env value equal to one in a working-folder dotenv file counts as that file's, and a process-env `ZENDESK_BASE_URL` counts as a working-folder file's whenever one of those files names it. The cost is that an exported base URL is refused while a working-folder file also sets it. The standalone binary does not autoload, and neither does `bun --no-env-file` or `--env-file`; there the process environment counts as exported. Source runs still load the working folder's `bunfig.toml`, so they are protected only in folders you trust.
 
 ## Consequences
 
@@ -31,6 +31,7 @@ Under `bun run`, Bun copies working-folder dotenv values into `process.env` befo
 - Breaking: a keychain or exported key with `ZENDESK_BASE_URL` in `./.env` now fails with exit 3. Store the URL with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>`, export it, or put the key in the same file.
 - The MCP server no longer finds the repo's `.env` from its own directory; MCP users keep the base URL in the keychain or the host's `env` block.
 - A missing key now fails with a typed config error (exit 3) that recommends the keychain.
+- `auth migrate` writes a key and its base URL only when neither would replace a different stored value, unless `--overwrite`.
 - The SDK option `searchModuleDir` is gone.
 
 ## Links

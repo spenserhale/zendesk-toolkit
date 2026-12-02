@@ -103,7 +103,11 @@ describe("keychain credential resolution", () => {
   it("attributes a value Bun auto-loaded from a cwd .env to that file", () => {
     const cwd = tempDir();
     writeFileSync(join(cwd, ".env"), "ZENDESK_API_KEY=same-value\n");
-    const config = resolveConfig({ ...isolated(cwd), env: { ZENDESK_API_KEY: "same-value" } });
+    const config = resolveConfig({
+      ...isolated(cwd),
+      env: { ZENDESK_API_KEY: "same-value" },
+      dotenvAutoload: true,
+    });
     expect(config.credentialSources.ZENDESK_API_KEY).toBe(`envfile:${join(cwd, ".env")}`);
   });
 

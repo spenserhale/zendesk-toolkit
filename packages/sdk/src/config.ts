@@ -19,6 +19,23 @@ export const DEFAULT_BASE_URL = "https://example.zendesk.com";
 /** Working-folder dotenv files, highest priority first. Parent folders are never read. */
 export const LOCAL_DOTENV_FILES = [".env.local", ".env"] as const;
 
+/**
+ * Working-folder files Bun may copy into process.env under `bun run`, highest
+ * precedence first. Which mode file applies depends on NODE_ENV, so all are
+ * checked. The toolkit reads only LOCAL_DOTENV_FILES itself; the others are
+ * consulted to attribute process-env values, never as configuration.
+ */
+const BUN_AUTOLOAD_FILES = [
+  ".env.development.local",
+  ".env.production.local",
+  ".env.test.local",
+  ".env.local",
+  ".env.development",
+  ".env.production",
+  ".env.test",
+  ".env",
+] as const;
+
 /** The only keys read from dotenv files; anything else in them is ignored. */
 const DOTENV_KEYS = new Set([
   "ZENDESK_API_KEY",
@@ -59,6 +76,13 @@ export interface ResolveConfigOptions extends Partial<ZendeskConfig> {
   keychainValues?: Record<string, string>;
   /** Keychain lookup status to report; defaults to disabled. */
   keychain?: KeychainState;
+  /**
+   * Whether Bun may have copied working-folder dotenv files into `env`
+   * before this code ran. Defaults to dotenvAutoloadPossible(). When true,
+   * process-env values that a working-folder file could have supplied are
+   * not trusted as exported.
+   */
+  dotenvAutoload?: boolean;
 }
 
 export interface LoadConfigOptions
@@ -77,6 +101,35 @@ interface EnvFileData {
   perFile: Map<string, Env>;
   /** Working-folder files: they may only redirect credentials they supply. */
   local: Set<string>;
+  /** Working-folder files Bun may have autoloaded (empty when autoload is off), highest precedence first. */
+  autoload: Array<{ file: string; values: Env; text: string }>;
+}
+
+/**
+ * True when Bun may have copied the working folder's dotenv files into
+ * process.env: running under Bun, not as a standalone executable (this
+ * repository's release binaries are built with --no-compile-autoload-dotenv),
+ * and without --no-env-file or --env-file. Node never autoloads on its own.
+ */
+export function dotenvAutoloadPossible(): boolean {
+  const bun = (globalThis as { Bun?: { main?: string } }).Bun;
+  if (!bun) return false;
+  const main = (bun.main ?? "").replace(/\\/g, "/");
+  if (main.startsWith("/$bunfs/") || /^[a-z]:\/~bun\//i.test(main)) return false;
+  return !process.execArgv.some((arg) => arg === "--no-env-file" || arg.startsWith("--env-file"));
+}
+
+/** Whether a dotenv file's raw text names a key at all, in any form Bun accepts. */
+function mentions(text: string, key: string): boolean {
+  return new RegExp(`(^|[^A-Za-z0-9_])${key}($|[^A-Za-z0-9_])`, "m").test(text);
+}
+
+function readText(filePath: string): string {
+  try {
+    return readFileSync(filePath, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 function parseEnvValue(line: string): [string, string] | null {
@@ -100,13 +153,7 @@ function parseEnvValue(line: string): [string, string] | null {
 }
 
 /** This toolkit's own keys from a dotenv file. Nothing is copied into process.env. */
-function parseEnvFile(filePath: string): Env {
-  let text: string;
-  try {
-    text = readFileSync(filePath, "utf8");
-  } catch {
-    return {};
-  }
+function parseEnvFile(filePath: string, text = readText(filePath)): Env {
   const values: Env = {};
   for (const line of text.split(/\r?\n/)) {
     const parsed = parseEnvValue(line);
@@ -120,11 +167,12 @@ function parseEnvFile(filePath: string): Env {
  * Read `ZENDESK_DOTENV_PATH` (only when exported) and the working folder's
  * `.env.local` and `.env`. Parent folders are not searched.
  *
- * Under `bun run`, Bun copies the working folder's dotenv files into
- * process.env before this code runs, so an env value equal to one in a
- * working-folder file is treated as coming from that file, not as exported.
+ * When Bun may have autoloaded the working folder's dotenv files, an exported
+ * ZENDESK_DOTENV_PATH is ignored if any of those files names it: Bun expands
+ * variables and accepts `export` lines, so the value cannot be told apart
+ * from one the file supplied.
  */
-function readEnvFiles(cwd: string, env: Env): EnvFileData {
+function readEnvFiles(cwd: string, env: Env, autoloadPossible: boolean): EnvFileData {
   const perFile = new Map<string, Env>();
   const localFiles: string[] = [];
   for (const name of LOCAL_DOTENV_FILES) {
@@ -134,11 +182,20 @@ function readEnvFiles(cwd: string, env: Env): EnvFileData {
     perFile.set(file, parseEnvFile(file));
   }
 
+  const autoload: EnvFileData["autoload"] = [];
+  if (autoloadPossible) {
+    for (const name of BUN_AUTOLOAD_FILES) {
+      const file = join(cwd, name);
+      if (!existsSync(file)) continue;
+      const text = readText(file);
+      autoload.push({ file, values: perFile.get(file) ?? parseEnvFile(file, text), text });
+    }
+  }
+
   const candidates: string[] = [];
   const exported = env.ZENDESK_DOTENV_PATH?.trim();
   const autoloaded =
-    exported !== undefined &&
-    localFiles.some((file) => perFile.get(file)?.ZENDESK_DOTENV_PATH?.trim() === exported);
+    exported !== undefined && autoload.some(({ text }) => mentions(text, "ZENDESK_DOTENV_PATH"));
   let explicit: string | undefined;
   if (exported && !autoloaded) {
     explicit = resolve(cwd, exported);
@@ -160,13 +217,9 @@ function readEnvFiles(cwd: string, env: Env): EnvFileData {
       sources[key] = file;
     }
   }
-  return {
-    files: candidates,
-    values,
-    sources,
-    perFile,
-    local: new Set(localFiles.filter((file) => file !== explicit)),
-  };
+  const local = new Set(localFiles.filter((file) => file !== explicit));
+  for (const { file } of autoload) if (file !== explicit) local.add(file);
+  return { files: candidates, values, sources, perFile, local, autoload };
 }
 
 function present(value: string | undefined): value is string {
@@ -206,6 +259,7 @@ function findEndpointConflict(
  *
  * Precedence: override > process env > exported ZENDESK_DOTENV_PATH file >
  * ./.env.local, ./.env > OS keychain (API key and base URL) > default.
+ * Process-env values Bun may have autoloaded count as their file's.
  *
  * Never throws for an endpoint conflict; it is reported in
  * `endpointConflict` so `config show` can explain it.
@@ -213,19 +267,29 @@ function findEndpointConflict(
 export function resolveConfig(options: ResolveConfigOptions = {}): ResolvedConfig {
   const cwd = resolve(options.cwd ?? process.cwd());
   const env = options.env ?? process.env;
-  const envFile = readEnvFiles(cwd, env);
+  const envFile = readEnvFiles(cwd, env, options.dotenvAutoload ?? dotenvAutoloadPossible());
   const keychainValues = options.keychainValues ?? {};
 
   const sources: Record<string, string> = {};
   const credentialSources: Record<string, string> = {};
   const values: Record<string, string> = {};
 
-  /** Bun's autoload copies working-folder dotenv values into process.env. */
+  /**
+   * Under `bun run`, Bun copies working-folder dotenv values into process.env
+   * before this code runs. A value equal to one a file holds is attributed to
+   * that file. An endpoint is attributed to a file whenever a file names it,
+   * equal or not: Bun expands `$VARS`, accepts `export` lines, and loads
+   * `.env.<mode>` files, so a mismatch does not prove the value was exported.
+   */
   const autoloadedFrom = (name: string, value: string): string | undefined => {
-    for (const file of envFile.local) {
-      if (envFile.perFile.get(file)?.[name] === value) return file;
+    if (envFile.autoload.length === 0) return undefined;
+    for (const { file, values: fileValues } of envFile.autoload) {
+      if (fileValues[name] === value) return file;
     }
     if (envFile.values[name] === value) return envFile.sources[name];
+    if (ENDPOINT_KEYS.includes(name)) {
+      return envFile.autoload.find(({ text }) => mentions(text, name))?.file;
+    }
     return undefined;
   };
 
@@ -293,10 +357,11 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Resol
   const { secretStore, ...resolveOptions } = options;
   const cwd = resolve(resolveOptions.cwd ?? process.cwd());
   const env = resolveOptions.env ?? process.env;
-  const envFile = readEnvFiles(cwd, env);
+  const dotenvAutoload = resolveOptions.dotenvAutoload ?? dotenvAutoloadPossible();
+  const envFile = readEnvFiles(cwd, env, dotenvAutoload);
 
   if (secretStore === null || keychainDisabledBySwitch(env, envFile)) {
-    return resolveConfig({ ...resolveOptions, keychain: { status: "disabled" } });
+    return resolveConfig({ ...resolveOptions, dotenvAutoload, keychain: { status: "disabled" } });
   }
 
   const overrides: Record<string, string | undefined> = {
@@ -307,12 +372,13 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Resol
     (name) => !present(overrides[name]) && !present(env[name]) && !present(envFile.values[name])
   );
   if (missing.length === 0) {
-    return resolveConfig({ ...resolveOptions, keychain: { status: "ok" } });
+    return resolveConfig({ ...resolveOptions, dotenvAutoload, keychain: { status: "ok" } });
   }
 
   const result = await readKeychainValues(secretStore ?? bunSecretStore(), missing);
   return resolveConfig({
     ...resolveOptions,
+    dotenvAutoload,
     keychainValues: result.values,
     keychain: result.error
       ? { status: result.status, error: result.error }

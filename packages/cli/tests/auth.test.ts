@@ -247,6 +247,46 @@ describe("auth helpers", () => {
     ]);
     expect(withUrl.values.get("ZENDESK_BASE_URL")).toBe("https://acme.zendesk.com");
 
+    // A different stored base URL blocks the pair, so the new key never pairs with it.
+    const otherUrl = memoryStore({ ZENDESK_BASE_URL: "https://old.zendesk.com" });
+    const blocked = await migrateCredentials({
+      store: otherUrl,
+      config: emptyConfig({}, both),
+      dryRun: false,
+      overwrite: false,
+    });
+    expect(blocked.credentials.map((row) => [row.key, row.action])).toEqual([
+      ["ZENDESK_API_KEY", "skipped_pair"],
+      ["ZENDESK_BASE_URL", "skipped_exists"],
+    ]);
+    expect(blocked.clean_up).toEqual([]);
+    expect(blocked.note).toContain("--overwrite");
+    expect(otherUrl.values.has("ZENDESK_API_KEY")).toBe(false);
+    expect(otherUrl.values.get("ZENDESK_BASE_URL")).toBe("https://old.zendesk.com");
+    const replaced = await migrateCredentials({
+      store: otherUrl,
+      config: emptyConfig({}, both),
+      dryRun: false,
+      overwrite: true,
+    });
+    expect(replaced.credentials.map((row) => row.action)).toEqual(["stored", "stored"]);
+    expect(otherUrl.values.get("ZENDESK_BASE_URL")).toBe("https://acme.zendesk.com");
+
+    // A run that stored the key but not the base URL can be repeated.
+    const halfway = memoryStore({ ZENDESK_API_KEY: "k" });
+    const resumed = await migrateCredentials({
+      store: halfway,
+      config: emptyConfig({}, both),
+      dryRun: false,
+      overwrite: false,
+    });
+    expect(resumed.credentials.map((row) => [row.key, row.action])).toEqual([
+      ["ZENDESK_API_KEY", "unchanged"],
+      ["ZENDESK_BASE_URL", "stored"],
+    ]);
+    expect(resumed.clean_up).toEqual([bothPath]);
+    expect(halfway.values.get("ZENDESK_BASE_URL")).toBe("https://acme.zendesk.com");
+
     // ...but never on its own: a .env URL must not redirect an existing keychain key.
     const urlOnly = tempDir();
     writeFileSync(join(urlOnly, ".env"), "ZENDESK_BASE_URL=https://other.example.com\n");

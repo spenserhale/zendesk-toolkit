@@ -15,8 +15,9 @@ export const authMigrateCommand = buildCommand({
     brief: "Copy plaintext credentials from .env files into the keychain",
     fullDescription:
       "Stores every credential whose active source is a dotenv file (./.env.local, ./.env, or the " +
-      "exported ZENDESK_DOTENV_PATH file) in the OS keychain, skipping keys already there unless " +
-      "--overwrite. A ZENDESK_BASE_URL from the same file is stored with the key it belongs to. " +
+      "exported ZENDESK_DOTENV_PATH file) in the OS keychain. A ZENDESK_BASE_URL from the same " +
+      "file is stored with the key it belongs to. If the keychain already holds a different key " +
+      "or base URL, the pair is skipped unless --overwrite; a value already stored reads unchanged. " +
       "Process-environment keys (op run, CI) are left alone. Files are not edited: remove the " +
       "listed clean_up lines yourself, because a .env value keeps overriding the keychain until " +
       "you do.",

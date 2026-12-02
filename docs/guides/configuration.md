@@ -42,12 +42,18 @@ A `.env` in the working folder may set `ZENDESK_BASE_URL` only when `ZENDESK_API
 
 ```
 error[CONFIG_ERROR]: ZENDESK_BASE_URL in /path/.env points at other.example.com, but ZENDESK_API_KEY comes from the OS keychain. A .env file can only redirect credentials it supplies itself.
-  hint: Export ZENDESK_BASE_URL, store it next to the key with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>`, or put ZENDESK_API_KEY in /path/.env.
+  hint: Remove ZENDESK_BASE_URL from /path/.env, then export it or store it next to the key with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>`. Or keep it there and move ZENDESK_API_KEY into /path/.env.
 ```
 
 There is no fallback to another host: a folder that points the toolkit at a sandbox never ends up sending to production instead. `config show` reports the same problem under `endpoint_conflict`, and the MCP server returns it as a tool error. A base URL that is exported, in the keychain, or in the exported `ZENDESK_DOTENV_PATH` file is used as given.
 
-Under `bun run`, Bun copies the working folder's dotenv files into `process.env` before the toolkit starts. When a process-env value equals a value in `./.env.local` or `./.env`, the resolver treats it as coming from that file, so the rule above still applies, and `auth list`, `auth migrate`, and `shadowed_by` still recognize it as plaintext. This is best effort for source runs. The standalone binary is built with Bun's dotenv and `bunfig.toml` autoloading turned off, so a working-folder file never reaches its process environment.
+Under `bun run`, Bun copies the working folder's dotenv files into `process.env` before the toolkit starts: `.env`, `.env.local`, and the `.env.<mode>` files for the current `NODE_ENV` (`development` when unset), with `$VAR` expansion and `export` lines. The resolver can't tell those values from exported ones, so it fails closed:
+
+- A process-env value equal to one in a working-folder dotenv file counts as coming from that file, so `auth list`, `auth migrate`, and `shadowed_by` still recognize it as plaintext.
+- A process-env `ZENDESK_BASE_URL` counts as coming from a working-folder dotenv file whenever one of those files names it, even with a different value. An exported base URL is therefore refused while a working-folder file also sets it; remove it from the file.
+- An exported `ZENDESK_DOTENV_PATH` is ignored while a working-folder dotenv file names it.
+
+This applies only when Bun may have autoloaded those files. The standalone binary is built with Bun's dotenv and `bunfig.toml` autoloading turned off, and `bun --no-env-file` or `--env-file` turns it off for source runs, so there the process environment counts as exported. A source run still loads the working folder's `bunfig.toml`, whose `preload` runs code, so run source checkouts only from folders you trust.
 
 `zendesk config show` prints the resolved configuration with the key reduced to `set`/`missing`, each value's source (`env`, `envfile:<path>`, `keychain`, `default`), and `keychain.status` (`ok`, `disabled`, or `unavailable`).
 
@@ -97,7 +103,7 @@ Without a terminal and without `--stdin`, `auth set` exits 2 instead of hanging;
 | `zendesk auth set <resource> [--base-url URL] [--key NAME] [--stdin] [--dry-run]` | Store the key, and with `--base-url` the base URL next to it (`resource` is `zendesk`). Output reports `stored`/`would_store` and flags a value that an env var or `.env` still overrides (`shadowed_by`). |
 | `zendesk auth list` | The API key and base URL entries with keychain `set`/`missing`/`unknown`, the active source, and the stored base URL. Never prints the key. Supports `--csv` and `--text`. |
 | `zendesk auth delete <resource> [--key NAME] --yes [--dry-run]` | Remove keychain entries (the key and the base URL, or only `--key`). Refuses without `--yes` (exit 2). Reports `deleted`/`not_found`. |
-| `zendesk auth migrate [--dry-run] [--overwrite]` | Copy credentials whose active source is a dotenv file into the keychain, with the base URL from the same file. Never copies a base URL on its own. Skips keys already stored unless `--overwrite`. Leaves process-environment keys (op run, CI) alone. Does not edit files; it lists them under `clean_up`. |
+| `zendesk auth migrate [--dry-run] [--overwrite]` | Copy credentials whose active source is a dotenv file into the keychain, with the base URL from the same file. Never copies a base URL on its own. Checks the key and its base URL before writing either: if the keychain already holds a different value for one of them, both are skipped (`skipped_exists`, `skipped_pair`) unless `--overwrite`. A value that is already stored reads `unchanged`, so a run that stopped halfway can be repeated. Leaves process-environment keys (op run, CI) alone. Does not edit files; it lists them under `clean_up`. |
 | `zendesk config show` | Resolved config with secrets redacted and keychain status. |
 | `zendesk agent-context` | Machine-readable schema of every command, flag, exit code, and env var. |
 

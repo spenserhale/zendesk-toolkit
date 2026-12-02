@@ -42,9 +42,9 @@ export function endpointConflictError(conflict: EndpointConflict): ZendeskConfig
     {
       got: conflict.value,
       hint:
-        `Export ${conflict.setting}, store it next to the key with ` +
-        `\`zendesk auth set zendesk --key ${conflict.setting} --base-url <url>\`, ` +
-        `or put ${conflict.credential} in ${conflict.file}.`,
+        `Remove ${conflict.setting} from ${conflict.file}, then export it or store it next to the key ` +
+        `with \`zendesk auth set zendesk --key ${conflict.setting} --base-url <url>\`. ` +
+        `Or keep it there and move ${conflict.credential} into ${conflict.file}.`,
     }
   );
 }

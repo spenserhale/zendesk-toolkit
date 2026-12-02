@@ -25,10 +25,11 @@ async function runCli(
   args: string[],
   cwd: string,
   stdinText?: string,
-  extraEnv: Record<string, string> = {}
+  extraEnv: Record<string, string> = {},
+  bunArgs: string[] = []
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn({
-    cmd: ["bun", "run", bin, ...args],
+    cmd: ["bun", ...bunArgs, "run", bin, ...args],
     cwd,
     env: { ...cleanEnv(cwd), ...extraEnv },
     stdin: stdinText === undefined ? "ignore" : new Blob([stdinText]),
@@ -191,6 +192,38 @@ describe("CLI end-to-end", () => {
         ZENDESK_BASE_URL: url(),
       });
       expect(result.code).toBe(0);
+      expect(hits).toEqual(["Bearer dummy-exported-key"]);
+    });
+
+    // Bun itself loads these into process.env under `bun run`.
+    const autoloaded: Array<[string, string, () => string]> = [
+      ["a .env.development file", ".env.development", () => `ZENDESK_BASE_URL=${url()}\n`],
+      ["variable expansion", ".env", () => `HOST=127.0.0.1:${server.port}\nZENDESK_BASE_URL=http://$HOST\n`],
+      ["an export line", ".env", () => `export ZENDESK_BASE_URL=${url()}\n`],
+    ];
+    for (const [form, name, contents] of autoloaded) {
+      it(`exits 3 when Bun autoloads a base URL from ${form}`, async () => {
+        const cwd = tempDir();
+        writeFileSync(join(cwd, name), contents());
+        const result = await runCli(["tickets", "list", "--json"], cwd, undefined, {
+          ZENDESK_API_KEY: "dummy-exported-key",
+        });
+        expect(result.code).toBe(3);
+        expect(result.stderr).toContain(join(cwd, name));
+        expect(hits).toHaveLength(0);
+      });
+    }
+
+    it("trusts an exported base URL equal to ./.env under bun --no-env-file", async () => {
+      const cwd = tempDir();
+      writeFileSync(join(cwd, ".env"), `ZENDESK_BASE_URL=${url()}\n`);
+      const env = { ZENDESK_API_KEY: "dummy-exported-key", ZENDESK_BASE_URL: url() };
+      const autoload = await runCli(["tickets", "list", "--json"], cwd, undefined, env);
+      expect(autoload.code).toBe(3);
+      const noEnvFile = await runCli(["tickets", "list", "--json"], cwd, undefined, env, [
+        "--no-env-file",
+      ]);
+      expect(noEnvFile.code).toBe(0);
       expect(hits).toEqual(["Bearer dummy-exported-key"]);
     });
 

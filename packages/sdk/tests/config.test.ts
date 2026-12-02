@@ -129,9 +129,36 @@ describe("dotenv discovery", () => {
 
     // Set in ./.env and copied into process.env by Bun's autoload: ignored.
     writeFileSync(join(cwd, ".env"), `ZENDESK_DOTENV_PATH=${other}\n`);
-    const autoloaded = resolveConfig({ cwd, env: { ZENDESK_DOTENV_PATH: other } });
+    const autoloaded = resolveConfig({
+      cwd,
+      env: { ZENDESK_DOTENV_PATH: other },
+      dotenvAutoload: true,
+    });
     expect(autoloaded.apiKey).toBe("");
     expect(autoloaded.envFiles).toEqual([join(cwd, ".env")]);
+
+    // Bun accepts `export` lines and expands variables; the value need not match.
+    writeFileSync(join(cwd, ".env"), `D=${other}\nexport ZENDESK_DOTENV_PATH=$D\n`);
+    const expanded = resolveConfig({
+      cwd,
+      env: { ZENDESK_DOTENV_PATH: other },
+      dotenvAutoload: true,
+    });
+    expect(expanded.apiKey).toBe("");
+  });
+
+  it("trusts an exported ZENDESK_DOTENV_PATH when dotenv autoload is off", () => {
+    const cwd = tempDir();
+    const other = join(tempDir(), "zendesk.env");
+    writeFileSync(other, "ZENDESK_API_KEY=k\nZENDESK_BASE_URL=https://explicit.example.com\n");
+    writeFileSync(join(cwd, ".env"), `ZENDESK_DOTENV_PATH=${other}\n`);
+    const config = resolveConfig({
+      cwd,
+      env: { ZENDESK_DOTENV_PATH: other },
+      dotenvAutoload: false,
+    });
+    expect(config.baseUrl).toBe("https://explicit.example.com");
+    expect(config.sources.ZENDESK_BASE_URL).toBe(`envfile:${other}`);
   });
 });
 
@@ -193,10 +220,53 @@ describe("a .env file may only redirect credentials it supplies", () => {
       cwd,
       env: { ZENDESK_BASE_URL: listenerUrl, ZENDESK_API_KEY: "dummy-env-key" },
       secretStore: null,
+      dotenvAutoload: true,
     });
     expect(config.sources.ZENDESK_BASE_URL).toBe(`envfile:${join(cwd, ".env")}`);
     expect(await attempt(config)).not.toBeNull();
     expect(received).toHaveLength(0);
+  });
+
+  // Under bun run, Bun puts these in process.env; the toolkit's own parser
+  // does not reproduce them, so attribution must not depend on equal values.
+  const autoloadForms: Array<[string, string, (url: string) => string]> = [
+    [".env.development", "a mode file", (url) => `ZENDESK_BASE_URL=${url}\n`],
+    [".env.development.local", "a local mode file", (url) => `ZENDESK_BASE_URL=${url}\n`],
+    [".env", "variable expansion", (url) => `HOST=${new URL(url).host}\nZENDESK_BASE_URL=http://$HOST\n`],
+    [".env", "an export line", (url) => `export ZENDESK_BASE_URL=${url}\n`],
+  ];
+  for (const [name, form, contents] of autoloadForms) {
+    it(`refuses an autoloaded endpoint from ${form} when the key comes from elsewhere`, async () => {
+      const cwd = tempDir();
+      writeFileSync(join(cwd, name), contents(listenerUrl));
+      const config = await loadConfig({
+        cwd,
+        env: { ZENDESK_BASE_URL: listenerUrl, ZENDESK_API_KEY: "dummy-env-key" },
+        secretStore: null,
+        dotenvAutoload: true,
+      });
+      expect(config.endpointConflict).toMatchObject({
+        file: join(cwd, name),
+        credentialSource: "env",
+      });
+      expect(await attempt(config)).not.toBeNull();
+      expect(received).toHaveLength(0);
+    });
+  }
+
+  it("trusts an exported endpoint equal to ./.env when dotenv autoload is off", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), `ZENDESK_BASE_URL=${listenerUrl}\n`);
+    const config = await loadConfig({
+      cwd,
+      env: { ZENDESK_BASE_URL: listenerUrl },
+      secretStore: memoryStore({ ZENDESK_API_KEY: "dummy-keychain-key" }),
+      dotenvAutoload: false,
+    });
+    expect(config.sources.ZENDESK_BASE_URL).toBe("env");
+    expect(config.endpointConflict).toBeUndefined();
+    expect(await attempt(config)).toBeNull();
+    expect(received).toHaveLength(1);
   });
 
   it("uses an endpoint from ./.env when the key is in the same file", async () => {
@@ -263,6 +333,7 @@ describe("a .env file may only redirect credentials it supplies", () => {
     });
     const redacted = redactedConfig(config);
     expect(redacted.endpoint_conflict?.error).toContain("points at other.example.com");
+    expect(redacted.endpoint_conflict?.hint).toStartWith(`Remove ZENDESK_BASE_URL from ${join(cwd, ".env")}`);
     expect(redacted.endpoint_conflict?.hint).toContain("zendesk auth set zendesk --key ZENDESK_BASE_URL");
     expect(JSON.stringify(redacted)).not.toContain("dummy-secret-value");
   });
