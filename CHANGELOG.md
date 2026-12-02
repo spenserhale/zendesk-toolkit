@@ -13,7 +13,7 @@
 ### Breaking changes
 
 - A `.env` in a parent folder is no longer read, and the SDK no longer looks next to its own files. Run from the folder that holds the `.env`, export the variables, or move the credentials to the keychain. MCP servers no longer find the repo's `.env`: keep the base URL in the keychain or the host's `env` block.
-- A key from the keychain or the environment with `ZENDESK_BASE_URL` in `./.env` now fails with exit 3. Store the URL next to the key with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>`, export it, or put the key in the same `.env`.
+- A key from the keychain or the environment with `ZENDESK_BASE_URL` in `./.env` now fails with exit 3. Remove the URL from `./.env`, then store it next to the key with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>` or export it; or keep it there and put the key in the same `.env`. The keychain ranks below `./.env`, so storing the URL without removing it does not help.
 - `ZENDESK_DOTENV_PATH` is honored only when exported; a value set inside a `.env` is ignored.
 - Under `bun run`, an exported `ZENDESK_BASE_URL` is refused while a working-folder dotenv file also sets it.
 - The SDK option `searchModuleDir` is removed.
