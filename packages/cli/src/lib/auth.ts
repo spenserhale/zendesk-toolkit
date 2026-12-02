@@ -216,9 +216,11 @@ export interface MigrateCredentialsResult {
     key: string;
     from: string;
     /**
-     * skipped_exists: the keychain holds a different value; skipped_pair: the
-     * other entry of its key/base URL pair holds a different value, so neither
-     * is written; unchanged: the keychain already holds this value.
+     * skipped_exists: the keychain holds a different value (for a base URL the
+     * file does not supply, `from` is where the URL in effect comes from);
+     * skipped_pair: the other entry of its key/base URL pair holds a different
+     * value, so neither is written; unchanged: the keychain already holds this
+     * value.
      */
     action: "stored" | "would_store" | "skipped_exists" | "skipped_pair" | "unchanged";
   }>;
@@ -235,9 +237,13 @@ export interface MigrateCredentialsResult {
  * it supplies. Both entries are checked before either is written, so without
  * --overwrite a stored key never gets a new base URL and a stored base URL
  * never gets a new key; an entry that already holds the same value counts as
- * done, so a run that failed halfway can be repeated. Process-environment
- * keys are left alone: they usually come from op run or CI and are not
- * plaintext at rest. Files are never edited.
+ * done, so a run that failed halfway can be repeated. A key whose file has
+ * no base URL is stored next to an existing keychain base URL only when that
+ * URL is the one the key is used with now. Keys whose active source is the
+ * process environment are left alone: they usually come from op run or CI and
+ * are not plaintext at rest. Under `bun run`, an exported key equal to a
+ * working-folder dotenv value counts as that file's, so it is copied. Files
+ * are never edited.
  */
 export async function migrateCredentials(input: {
   store: SecretStore;
@@ -248,6 +254,7 @@ export async function migrateCredentials(input: {
   const credentials: MigrateCredentialsResult["credentials"] = [];
   const cleanUp = new Set<string>();
   let blocked = false;
+  const strandedHints = new Set<string>();
   for (const key of CREDENTIAL_KEYS) {
     const source = input.config.credentialSources[key];
     if (!source?.startsWith("envfile:")) continue;
@@ -264,14 +271,40 @@ export async function migrateCredentials(input: {
     const entries = await Promise.all(
       pair.map(async (entry) => ({ ...entry, stored: await input.store.get(entry.key) }))
     );
-    const differs = (entry: (typeof entries)[number]) =>
+    const differs = (entry: { stored: string | null; value?: string }) =>
       entry.stored !== null && entry.stored !== "" && entry.stored !== entry.value;
 
-    if (!input.overwrite && entries.some(differs)) {
-      blocked = true;
+    // A stored base URL this file does not supply would pair with the key in
+    // the keychain. Allow that only when the key already goes to that URL now,
+    // or the keychain already holds this key.
+    const stranded = entries[0]!.stored !== value
+      ? (
+          await Promise.all(
+            resourceKeychainKeys(resource)
+              .filter((endpoint) => ENDPOINT_KEYS.includes(endpoint) && !pair.some((entry) => entry.key === endpoint))
+              .map(async (endpoint) => ({
+                key: endpoint,
+                value: activeValue(input.config, endpoint),
+                stored: await input.store.get(endpoint),
+              }))
+          )
+        ).filter(differs)
+      : [];
+
+    if (!input.overwrite && (entries.some(differs) || stranded.length > 0)) {
+      if (entries.some(differs)) blocked = true;
       for (const entry of entries) {
         const action = differs(entry) ? "skipped_exists" : "skipped_pair";
         credentials.push({ resource, key: entry.key, from: source, action });
+      }
+      for (const entry of stranded) {
+        credentials.push({
+          resource,
+          key: entry.key,
+          from: activeSource(input.config, entry.key),
+          action: "skipped_exists",
+        });
+        strandedHints.add(`zendesk auth set ${resource} --key ${entry.key} --base-url <url>`);
       }
       continue;
     }
@@ -296,6 +329,15 @@ export async function migrateCredentials(input: {
       : []),
     ...(blocked
       ? ["The keychain already holds a different key or base URL for a skipped pair; rerun with --overwrite to replace both."]
+      : []),
+    ...(strandedHints.size > 0
+      ? [
+          `The keychain holds a base URL that a skipped key is not used with now; store the right one with ${[
+            ...strandedHints,
+          ]
+            .map((hint) => `\`${hint}\``)
+            .join(" or ")} first, or rerun with --overwrite to store the key anyway.`,
+        ]
       : []),
   ];
   return {

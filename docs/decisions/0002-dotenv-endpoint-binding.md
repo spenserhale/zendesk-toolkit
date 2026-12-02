@@ -31,7 +31,7 @@ Under `bun run`, Bun copies working-folder dotenv values into `process.env` befo
 - Breaking: a keychain or exported key with `ZENDESK_BASE_URL` in `./.env` now fails with exit 3. Store the URL with `zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>`, export it, or put the key in the same file.
 - The MCP server no longer finds the repo's `.env` from its own directory; MCP users keep the base URL in the keychain or the host's `env` block.
 - A missing key now fails with a typed config error (exit 3) that recommends the keychain.
-- `auth migrate` writes a key and its base URL only when neither would replace a different stored value, unless `--overwrite`.
+- `auth migrate` writes a key and its base URL only when neither would replace a different stored value, and writes a key alone next to a stored base URL only when the key is already used with that URL, unless `--overwrite`.
 - The SDK option `searchModuleDir` is gone.
 
 ## Links

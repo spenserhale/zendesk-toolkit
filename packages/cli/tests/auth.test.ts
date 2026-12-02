@@ -300,6 +300,55 @@ describe("auth helpers", () => {
     expect(none.credentials).toEqual([]);
     expect(keychainKey.values.has("ZENDESK_BASE_URL")).toBe(false);
 
+    // A key whose file has no base URL is not stored next to a keychain URL it is not used with now.
+    const keyOnly = tempDir();
+    const keyOnlyPath = join(keyOnly, ".env");
+    writeFileSync(keyOnlyPath, "ZENDESK_API_KEY=k\n");
+    const exportedUrl = emptyConfig({ ZENDESK_BASE_URL: "https://new.zendesk.com" }, keyOnly);
+    const storedUrl = memoryStore({ ZENDESK_BASE_URL: "https://old.zendesk.com" });
+    const stranded = await migrateCredentials({
+      store: storedUrl,
+      config: exportedUrl,
+      dryRun: false,
+      overwrite: false,
+    });
+    expect(stranded.credentials.map((row) => [row.key, row.from, row.action])).toEqual([
+      ["ZENDESK_API_KEY", `envfile:${keyOnlyPath}`, "skipped_pair"],
+      ["ZENDESK_BASE_URL", "env", "skipped_exists"],
+    ]);
+    expect(stranded.clean_up).toEqual([]);
+    expect(stranded.note).toContain("`zendesk auth set zendesk --key ZENDESK_BASE_URL --base-url <url>`");
+    expect(storedUrl.values.has("ZENDESK_API_KEY")).toBe(false);
+    const forced = await migrateCredentials({
+      store: storedUrl,
+      config: exportedUrl,
+      dryRun: false,
+      overwrite: true,
+    });
+    expect(forced.credentials.map((row) => row.action)).toEqual(["stored"]);
+    expect(storedUrl.values.get("ZENDESK_BASE_URL")).toBe("https://old.zendesk.com");
+
+    // Allowed when the keychain already holds this key, or the key already goes to the stored URL.
+    const sameKey = await migrateCredentials({
+      store: memoryStore({ ZENDESK_API_KEY: "k", ZENDESK_BASE_URL: "https://old.zendesk.com" }),
+      config: exportedUrl,
+      dryRun: false,
+      overwrite: false,
+    });
+    expect(sameKey.credentials.map((row) => row.action)).toEqual(["unchanged"]);
+    const alreadyPaired = await migrateCredentials({
+      store: memoryStore({ ZENDESK_BASE_URL: "https://old.zendesk.com" }),
+      config: resolveConfig({
+        cwd: keyOnly,
+        env: {},
+        keychainValues: { ZENDESK_BASE_URL: "https://old.zendesk.com" },
+      }),
+      dryRun: false,
+      overwrite: false,
+    });
+    expect(alreadyPaired.credentials.map((row) => row.action)).toEqual(["stored"]);
+    expect(alreadyPaired.clean_up).toEqual([keyOnlyPath]);
+
     const envOnly = memoryStore();
     const fromEnv = await migrateCredentials({
       store: envOnly,

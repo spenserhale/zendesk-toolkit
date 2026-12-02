@@ -20,7 +20,7 @@
 
 ### Base URL in the keychain
 
-- `zendesk auth set zendesk --base-url <url>` stores `ZENDESK_BASE_URL` next to the key. `auth list` shows it, `auth delete` removes it with the key, and `auth migrate` copies it together with a key from the same file. Without `--overwrite`, `auth migrate` skips the pair when the keychain already holds a different key or base URL, and reports a value already stored as `unchanged`.
+- `zendesk auth set zendesk --base-url <url>` stores `ZENDESK_BASE_URL` next to the key. `auth list` shows it, `auth delete` removes it with the key, and `auth migrate` copies it together with a key from the same file. Without `--overwrite`, `auth migrate` skips the pair when the keychain already holds a different key or base URL, skips a key whose file has no base URL while the keychain holds a base URL the key isn't used with now, and reports a value already stored as `unchanged`.
 - A missing key now fails with a config error (exit 3) that recommends `zendesk auth set` first.
 - The SDK exports `loadRequestConfig()` and `assertRequestConfig()`, and `ZendeskClient` refuses a config with an endpoint conflict.
 
