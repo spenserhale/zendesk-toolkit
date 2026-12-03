@@ -16,6 +16,8 @@ The installer verifies the SHA256 checksum and installs `zendesk` to
 `$HOME/.local/bin`. Set `ZENDESK_TOOLKIT_VERSION=v0.1.0` to pin a release or
 `ZENDESK_TOOLKIT_INSTALL=$HOME/bin` to use another directory.
 
+The release workflow signs and notarizes the Apple Silicon and Intel macOS binaries.
+
 Update a standalone install at any time:
 
 ```sh
